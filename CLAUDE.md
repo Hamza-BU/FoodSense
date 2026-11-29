@@ -32,4 +32,13 @@ FoodSense is a mobile-first web app (installable as a PWA) that tracks what's in
 
 ## Commands
 
-_To be added once the app is scaffolded._
+```bash
+npm run dev     # start the dev server (Turbopack) at http://localhost:3000
+npm run build   # production build
+npm run lint    # run ESLint
+npm run start   # serve the production build (run `npm run build` first)
+```
+
+## Next.js version note
+
+This project uses Next.js 16, which has breaking changes compared with older versions. See `AGENTS.md` and check the docs in `node_modules/next/dist/docs/` before writing Next.js code.

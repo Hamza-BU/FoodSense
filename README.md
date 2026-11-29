@@ -42,4 +42,13 @@ FoodSense tracks what's in your fridge, freezer and pantry, predicts when each i
 
 ## Getting started
 
-Coming soon.
+Requires Node.js 20.9 or later.
+
+```bash
+git clone https://github.com/Hamza-BU/FoodSense.git
+cd FoodSense
+npm install
+npm run dev
+```
+
+Then open http://localhost:3000.
