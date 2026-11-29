@@ -3,9 +3,19 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { getSupabaseEnv } from "./env";
 
+// Pages in the (app) route group. Route groups don't appear in the URL, so
+// list each top-level path here. Add new app sections to this list.
+const PROTECTED_PREFIXES = ["/inventory", "/add", "/recipes", "/insights"];
+// Pages only for logged-out visitors.
+const AUTH_PAGES = ["/login", "/signup"];
+
+function matchesPrefix(pathname: string, prefixes: string[]) {
+  return prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}
+
 // Refreshes the Supabase auth session on each request and writes any updated
 // auth cookies to both the request (for Server Components) and the response
-// (for the browser). Called from src/proxy.ts.
+// (for the browser). Also redirects based on login state. Called from src/proxy.ts.
 export async function updateSession(request: NextRequest) {
   const { url, publishableKey } = getSupabaseEnv();
 
@@ -36,9 +46,41 @@ export async function updateSession(request: NextRequest) {
   // Don't run code between createServerClient and getClaims(): it can make
   // sessions end unexpectedly. getClaims() validates the JWT and triggers a
   // token refresh when needed. Never trust getSession() on the server.
-  await supabase.auth.getClaims();
+  const { data } = await supabase.auth.getClaims();
+  const isLoggedIn = Boolean(data?.claims?.sub);
+
+  const { pathname } = request.nextUrl;
+
+  if (!isLoggedIn && matchesPrefix(pathname, PROTECTED_PREFIXES)) {
+    return redirectWithSession(request, "/login", supabaseResponse);
+  }
+
+  if (isLoggedIn && matchesPrefix(pathname, AUTH_PAGES)) {
+    return redirectWithSession(request, "/inventory", supabaseResponse);
+  }
 
   // Return supabaseResponse as-is. If you build a different response, copy its
   // cookies and cache headers over first, or the refreshed session is lost.
   return supabaseResponse;
+}
+
+// A redirect that keeps any refreshed auth cookies and no-cache headers.
+function redirectWithSession(
+  request: NextRequest,
+  pathname: string,
+  supabaseResponse: NextResponse,
+) {
+  const target = request.nextUrl.clone();
+  target.pathname = pathname;
+  target.search = "";
+
+  const redirect = NextResponse.redirect(target);
+  supabaseResponse.cookies.getAll().forEach((cookie) => {
+    redirect.cookies.set(cookie);
+  });
+  for (const header of ["cache-control", "expires", "pragma"]) {
+    const value = supabaseResponse.headers.get(header);
+    if (value) redirect.headers.set(header, value);
+  }
+  return redirect;
 }

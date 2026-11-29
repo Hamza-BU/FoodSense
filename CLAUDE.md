@@ -52,7 +52,9 @@ npm run start   # serve the production build (run `npm run build` first)
 - `src/db/schema/`: Drizzle table definitions, one file per area, re-exported from `src/db/schema/index.ts`.
 - `drizzle/`: generated SQL migrations + snapshots. Commit them; don't hand-edit them.
 - `src/lib/invite-code.ts`: `generateInviteCode()` for household invite codes.
-- `src/app/api/health/route.ts`: **temporary** Supabase connectivity check (`GET /api/health`); remove once real features exist.
+- `src/app/(auth)/`: route group for `/login` and `/signup` (centered layout, outside the app shell). `actions.ts` holds the auth server actions.
+- `src/lib/auth.ts`: `getCurrentUser()` / `requireUser()` for server code.
+- `src/components/user-menu.tsx`: header right side, showing the display name + `log-out-button.tsx` (form POST to `/auth/logout`).
 
 ## Supabase
 
@@ -71,6 +73,19 @@ Env vars (in `.env.local`; names listed in `.env.example`), found in the Supabas
 
 - `NEXT_PUBLIC_SUPABASE_URL`: project URL, `https://<project-ref>.supabase.co`
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: publishable key (`sb_publishable_...`)
+
+## Auth (Supabase email + password)
+
+- **Log out** is a route handler, `POST /auth/logout` (`src/app/auth/logout/route.ts`), called by a plain HTML form in `log-out-button.tsx`. That's deliberate: a full-page form submit can't get stuck behind the client router the way a server action can. Keep it a plain form.
+- **Server actions** in `src/app/(auth)/actions.ts`: `signUp`, `logIn`. They validate input with zod on the server and use the server Supabase client. Supabase errors are mapped to plain-language messages in `friendlyAuthError()`. The forms call them via `useActionState`.
+- **Route protection** lives in `updateSession()` (`src/lib/supabase/proxy.ts`), run by `src/proxy.ts` on every request:
+  - Logged-out visitors to `PROTECTED_PREFIXES` (`/inventory`, `/add`, `/recipes`, `/insights`) → `/login`. **Add every new (app) section to that list**: route groups aren't in the URL, so the proxy can't see them.
+  - Logged-in visitors to `/login` or `/signup` → `/inventory`.
+  - Redirects copy over refreshed auth cookies and no-cache headers.
+- **The proxy isn't the only check.** Server Actions and Route Handlers must re-check the user themselves (`requireUser()`), because a proxy matcher can silently stop covering a route.
+- **In server code**, use `getCurrentUser()` (returns `{ id, email }` or `null`) or `requireUser()` (redirects to `/login`) from `@/lib/auth`. Both verify the JWT with `getClaims()`; never use `getSession()` on the server. They're deduped per request with React `cache()`, and call `await connection()` first: Supabase reads `Date.now()` to check token expiry, which Cache Components rejects during prerendering unless the work is marked request-time.
+- **Cache Components is on**, so any component that calls these (i.e. reads cookies) must render inside a `<Suspense>` boundary. Keep session reads out of a layout's top level; put them in a child component (see `UserMenu` in the app layout and `HomeActions` on `/`).
+- **Profiles are created by a database trigger.** `handle_new_user()` (migration `drizzle/0001_profile_on_signup.sql`, `SECURITY DEFINER`, `search_path = ''`) runs after each insert into `auth.users` and creates the `public.profiles` row. `display_name` comes from `options.data.display_name` passed to `signUp`. Don't insert profiles from app code.
 
 ## Database (Drizzle)
 
