@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 
+import { AppHeaderContent, AppHeaderSkeleton } from "@/components/app-header";
 import { BottomNav } from "@/components/bottom-nav";
-import { UserMenu, UserMenuSkeleton } from "@/components/user-menu";
 
 export default function AppLayout({
   children,
@@ -9,14 +9,12 @@ export default function AppLayout({
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col">
       <header className="sticky top-0 z-30 border-b bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        <div className="flex h-12 items-center justify-between gap-3 px-4">
-          <span className="text-lg font-semibold tracking-tight">
-            FoodSense
-          </span>
-          {/* Reads the session, so it streams in behind a boundary while the
-              rest of the shell renders instantly. */}
-          <Suspense fallback={<UserMenuSkeleton />}>
-            <UserMenu />
+        <div className="flex h-12 items-center justify-between gap-2 px-4">
+          {/* AppHeaderContent calls requireActiveHousehold(): logged-in users
+              without a household are sent to /onboarding. It reads the
+              session, so it streams in behind a boundary (Cache Components). */}
+          <Suspense fallback={<AppHeaderSkeleton />}>
+            <AppHeaderContent />
           </Suspense>
         </div>
       </header>

@@ -54,7 +54,13 @@ npm run start   # serve the production build (run `npm run build` first)
 - `src/lib/invite-code.ts`: `generateInviteCode()` for household invite codes.
 - `src/app/(auth)/`: route group for `/login` and `/signup` (centered layout, outside the app shell). `actions.ts` holds the auth server actions.
 - `src/lib/auth.ts`: `getCurrentUser()` / `requireUser()` for server code.
-- `src/components/user-menu.tsx`: header right side, showing the display name + `log-out-button.tsx` (form POST to `/auth/logout`).
+- `src/components/app-header.tsx`: (app) header contents (server) and the household gate. Renders `household-switcher.tsx` (client Sheet) + display name + `log-out-button.tsx` (form POST to `/auth/logout`).
+- `src/components/centered-shell.tsx`: centered layout shared by `(auth)` and `/onboarding`.
+- `src/components/form-parts.tsx`: `Field`, `FormMessage`, `SubmitButton` form helpers.
+- `src/app/onboarding/`: create or join a household (logged-in only, outside the tab layout).
+- `src/app/(app)/household/`: household settings (rename, invite code, members, leave). Not a bottom tab; reached from the household switcher.
+- `src/lib/household.ts`: household data access (`getActiveHousehold`, `requireActiveHousehold`, `getMembership`, …).
+- `src/lib/household-actions.ts`: household server actions.
 
 ## Supabase
 
@@ -86,6 +92,29 @@ Env vars (in `.env.local`; names listed in `.env.example`), found in the Supabas
 - **In server code**, use `getCurrentUser()` (returns `{ id, email }` or `null`) or `requireUser()` (redirects to `/login`) from `@/lib/auth`. Both verify the JWT with `getClaims()`; never use `getSession()` on the server. They're deduped per request with React `cache()`, and call `await connection()` first: Supabase reads `Date.now()` to check token expiry, which Cache Components rejects during prerendering unless the work is marked request-time.
 - **Cache Components is on**, so any component that calls these (i.e. reads cookies) must render inside a `<Suspense>` boundary. Keep session reads out of a layout's top level; put them in a child component (see `UserMenu` in the app layout and `HomeActions` on `/`).
 - **Profiles are created by a database trigger.** `handle_new_user()` (migration `drizzle/0001_profile_on_signup.sql`, `SECURITY DEFINER`, `search_path = ''`) runs after each insert into `auth.users` and creates the `public.profiles` row. `display_name` comes from `options.data.display_name` passed to `signUp`. Don't insert profiles from app code.
+
+## Households
+
+A user can belong to several households. Each has one or more owners and any number of members (`household_members.role`).
+
+**Active household:**
+
+- The selected household id is stored in an httpOnly cookie, `active_household_id`. Only server actions write it, via `setActiveHouseholdCookie()`.
+- `getActiveHousehold()` reads the cookie and **verifies membership** in the database. If the cookie is missing or stale, it falls back to the most recently joined household, and returns `null` if the user has none. It's deduped per request.
+- `requireActiveHousehold()` does the same, but redirects to `/login` (no user) or `/onboarding` (no household).
+- The (app) layout's header (`AppHeaderContent`) calls `requireActiveHousehold()`, so every app page is gated. Pages that load household data should call it themselves too, inside `<Suspense>`.
+
+**Security rule: every household-scoped query and mutation must check membership on the server.**
+
+- Get the user from the session (`requireUser()`), never from the client.
+- Treat any household id from the client as untrusted until `getMembership(userId, householdId)` returns a row. Check `role === "owner"` for owner-only actions (rename, new invite code).
+- Our Drizzle client bypasses RLS, so this check is the only protection. Scope every query by a verified household id.
+- Validate input with zod. Use `db.transaction()` when several rows change together (create household + owner, leave + ownership transfer).
+
+Other rules:
+
+- Invite codes come from `generateInviteCode()`. Inserts retry on unique-code collisions. Join input is trimmed, has spaces removed and is uppercased.
+- Leaving: the last member out deletes the household. If the only owner leaves, the longest-standing member becomes owner (the household row is locked `FOR UPDATE` during this).
 
 ## Database (Drizzle)
 

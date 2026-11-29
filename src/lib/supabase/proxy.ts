@@ -3,9 +3,17 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { getSupabaseEnv } from "./env";
 
-// Pages in the (app) route group. Route groups don't appear in the URL, so
-// list each top-level path here. Add new app sections to this list.
-const PROTECTED_PREFIXES = ["/inventory", "/add", "/recipes", "/insights"];
+// Logged-in-only pages: everything in the (app) route group plus /onboarding.
+// Route groups don't appear in the URL, so list each top-level path here.
+// Add new app sections to this list.
+const PROTECTED_PREFIXES = [
+  "/inventory",
+  "/add",
+  "/recipes",
+  "/insights",
+  "/household",
+  "/onboarding",
+];
 // Pages only for logged-out visitors.
 const AUTH_PAGES = ["/login", "/signup"];
 

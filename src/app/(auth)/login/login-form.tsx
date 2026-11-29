@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useActionState } from "react";
 
 import { logIn, type AuthFormState } from "../actions";
-import { Field, FormMessage, SubmitButton } from "../auth-form-parts";
+import { Field, FormMessage, SubmitButton } from "@/components/form-parts";
 
 const initialState: AuthFormState = {};
 
