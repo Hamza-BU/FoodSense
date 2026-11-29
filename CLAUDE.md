@@ -39,6 +39,15 @@ npm run lint    # run ESLint
 npm run start   # serve the production build (run `npm run build` first)
 ```
 
+## Project structure
+
+- `src/app/page.tsx`: public landing page.
+- `src/app/(app)/`: route group for the logged-in app. The parentheses keep it out of the URL (`/inventory`, not `/app/inventory`). Its `layout.tsx` provides the top header and the fixed bottom tab bar, inside a narrow centered column (`max-w-md`). Tab routes: `inventory`, `add`, `recipes`, `insights`.
+- `src/components/ui/`: shadcn/ui components (generated; add more with `npx shadcn@latest add <name>`, and avoid hand-editing them).
+- `src/components/`: our own components (e.g. `bottom-nav.tsx`).
+- `src/lib/utils.ts`: the `cn()` class-name helper.
+- Theme colors are shadcn CSS variables in `src/app/globals.css`. The primary color is the brand green.
+
 ## Next.js version note
 
 This project uses Next.js 16, which has breaking changes compared with older versions. See `AGENTS.md` and check the docs in `node_modules/next/dist/docs/` before writing Next.js code.
