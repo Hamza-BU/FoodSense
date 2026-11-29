@@ -15,6 +15,20 @@
       "when": 1795914007704,
       "tag": "0001_profile_on_signup",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795923642199,
+      "tag": "0002_created_by_set_null",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795923893623,
+      "tag": "0003_delete_empty_households",
+      "breakpoints": true
     }
   ]
 }

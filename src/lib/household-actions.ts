@@ -260,11 +260,15 @@ export async function leaveHousehold(id: string): Promise<FormState> {
       .where(eq(householdMembers.householdId, parsed.data));
 
     if (remaining === 0) {
-      // Last member out: delete the household.
+      // Last member out: delete the household. The on_household_member_deleted
+      // trigger (drizzle/0003) has already done this; kept so the intent is
+      // explicit here.
       await tx.delete(households).where(eq(households.id, parsed.data));
       return { ok: true as const };
     }
 
+    // The trigger has also already handed over ownership if needed, so this
+    // finds another owner and skips; kept so the intent is explicit here.
     if (removed.role === "owner") {
       const [otherOwner] = await tx
         .select({ userId: householdMembers.userId })

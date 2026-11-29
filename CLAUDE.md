@@ -114,7 +114,7 @@ A user can belong to several households. Each has one or more owners and any num
 Other rules:
 
 - Invite codes come from `generateInviteCode()`. Inserts retry on unique-code collisions. Join input is trimmed, has spaces removed and is uppercased.
-- Leaving: the last member out deletes the household. If the only owner leaves, the longest-standing member becomes owner (the household row is locked `FOR UPDATE` during this).
+- Leaving: the last member out deletes the household. This is also enforced in the database: the `on_household_member_deleted` trigger (`drizzle/0003_delete_empty_households.sql`) deletes a household when its last `household_members` row goes, and promotes the longest-standing member when the last owner's row goes. So deleting a user's account follows the same rules as leaving. If the only owner leaves, the longest-standing member becomes owner (the household row is locked `FOR UPDATE` during this).
 
 ## Database (Drizzle)
 
@@ -123,6 +123,7 @@ Other rules:
 - Supabase's `auth.users` is referenced via `authUsers` from `drizzle-orm/supabase`. Never re-export it from the schema index, so drizzle-kit never touches the auth schema. `drizzle.config.ts` also limits drizzle-kit to the `public` schema.
 - RLS is enabled on every table (`.enableRLS()`) but has no policies yet. Policies get added when we build Realtime.
 - Timestamps: `timestamp(..., { withTimezone: true }).notNull().defaultNow()`.
+- **Every new foreign key to `profiles` (or `auth.users`) needs an explicit on-delete rule.** Use `onDelete: "cascade"` when the row belongs to the user (memberships), or `onDelete: "set null"` on a nullable column when the row outlives them (e.g. `households.created_by`). Never leave the default (`no action`): it makes deleting that user's account fail.
 
 Migration workflow (never use `drizzle-kit push`):
 
