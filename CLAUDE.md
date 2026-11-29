@@ -48,6 +48,10 @@ npm run start   # serve the production build (run `npm run build` first)
 - `src/lib/utils.ts`: the `cn()` class-name helper.
 - `src/lib/supabase/`: Supabase clients (built on `@supabase/ssr`).
 - `src/proxy.ts`: Next 16 request interceptor (formerly `middleware.ts`); refreshes the Supabase session on every non-static request.
+- `src/db/index.ts`: Drizzle client (`db`). **Server-only** (guarded by `import "server-only"`).
+- `src/db/schema/`: Drizzle table definitions, one file per area, re-exported from `src/db/schema/index.ts`.
+- `drizzle/`: generated SQL migrations + snapshots. Commit them; don't hand-edit them.
+- `src/lib/invite-code.ts`: `generateInviteCode()` for household invite codes.
 - `src/app/api/health/route.ts`: **temporary** Supabase connectivity check (`GET /api/health`); remove once real features exist.
 
 ## Supabase
@@ -67,6 +71,28 @@ Env vars (in `.env.local`; names listed in `.env.example`), found in the Supabas
 
 - `NEXT_PUBLIC_SUPABASE_URL`: project URL, `https://<project-ref>.supabase.co`
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: publishable key (`sb_publishable_...`)
+
+## Database (Drizzle)
+
+- **The db client is server-only.** Import `db` from `@/db` only in Server Components, Route Handlers, Server Actions and background jobs, never in Client Components. It connects as the database owner, so it **bypasses RLS**: always scope queries to the current user/household yourself.
+- Schema lives in `src/db/schema/`. Add new tables in a file there and re-export it from `index.ts`.
+- Supabase's `auth.users` is referenced via `authUsers` from `drizzle-orm/supabase`. Never re-export it from the schema index, so drizzle-kit never touches the auth schema. `drizzle.config.ts` also limits drizzle-kit to the `public` schema.
+- RLS is enabled on every table (`.enableRLS()`) but has no policies yet. Policies get added when we build Realtime.
+- Timestamps: `timestamp(..., { withTimezone: true }).notNull().defaultNow()`.
+
+Migration workflow (never use `drizzle-kit push`):
+
+1. Edit the schema in `src/db/schema/`.
+2. `npm run db:generate -- --name <short_description>`: writes a SQL file to `drizzle/`. Review it.
+3. `npm run db:migrate`: applies pending migrations to Supabase.
+4. Commit the schema change and the migration files together.
+
+`npm run db:studio` opens Drizzle Studio to browse data.
+
+Env vars (Supabase dashboard → Connect):
+
+- `DATABASE_URL`: Transaction pooler, port 6543. Used by the app (`prepare: false` is required).
+- `DIRECT_URL`: Session pooler, port 5432. Used by drizzle-kit for migrations.
 - Theme colors are shadcn CSS variables in `src/app/globals.css`. The primary color is the brand green.
 
 ## Next.js version note
