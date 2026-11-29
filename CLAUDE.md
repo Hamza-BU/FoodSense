@@ -46,6 +46,27 @@ npm run start   # serve the production build (run `npm run build` first)
 - `src/components/ui/`: shadcn/ui components (generated; add more with `npx shadcn@latest add <name>`, and avoid hand-editing them).
 - `src/components/`: our own components (e.g. `bottom-nav.tsx`).
 - `src/lib/utils.ts`: the `cn()` class-name helper.
+- `src/lib/supabase/`: Supabase clients (built on `@supabase/ssr`).
+- `src/proxy.ts`: Next 16 request interceptor (formerly `middleware.ts`); refreshes the Supabase session on every non-static request.
+- `src/app/api/health/route.ts`: **temporary** Supabase connectivity check (`GET /api/health`); remove once real features exist.
+
+## Supabase
+
+Which client to use:
+
+- **Server Components, Route Handlers, Server Actions** → `import { createClient } from "@/lib/supabase/server"` (async: `const supabase = await createClient()`). Create one per request; never cache it in a module variable.
+- **Client Components** (`"use client"`) → `import { createClient } from "@/lib/supabase/client"` (sync, singleton).
+- **Proxy only** → `updateSession()` in `src/lib/supabase/proxy.ts`. Don't use it elsewhere.
+
+Rules:
+
+- To check who's logged in on the server, use `supabase.auth.getClaims()`, never `getSession()`.
+- `src/lib/supabase/env.ts` reads the env vars and throws a clear error if one is missing.
+
+Env vars (in `.env.local`; names listed in `.env.example`), found in the Supabase dashboard under Project Settings → API Keys:
+
+- `NEXT_PUBLIC_SUPABASE_URL`: project URL, `https://<project-ref>.supabase.co`
+- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: publishable key (`sb_publishable_...`)
 - Theme colors are shadcn CSS variables in `src/app/globals.css`. The primary color is the brand green.
 
 ## Next.js version note
