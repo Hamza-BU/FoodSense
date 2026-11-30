@@ -55,6 +55,9 @@ npm test        # run unit tests once (Vitest)
 - `src/lib/invite-code.ts`: `generateInviteCode()` for household invite codes.
 - `src/app/(auth)/`: route group for `/login` and `/signup` (centered layout, outside the app shell). `actions.ts` holds the auth server actions (including `signInWithGoogle`).
 - `src/app/auth/callback/route.ts`: OAuth callback (exchanges the code for a session). `src/components/google-sign-in.tsx`: "Continue with Google" button + "or" divider.
+- `src/lib/barcode.ts`: `normalizeBarcode()` (barcode validation + canonical form). `src/lib/category-mapping.ts`: `mapOffCategories()`. `src/lib/open-food-facts.ts` (server-only): OFF client. `src/lib/products.ts` (server-only): products cache. `src/lib/barcode-actions.ts`: `lookupBarcode` server action.
+- `src/lib/plu.ts` (server-only): produce PLU code lookups (`plu_codes` table, `src/db/schema/plu-codes.ts`).
+- `src/components/barcode-lookup-flow.tsx`: reusable barcode → lookup → prefilled add form. `src/app/(app)/add/barcode/`: the Scan barcode page.
 - `src/lib/urls.ts`: `safeNextPath()` (open-redirect guard), `originFrom()` (site origin for OAuth redirects), login error codes. Tested in `urls.test.ts`.
 - `src/lib/auth.ts`: `getCurrentUser()` / `requireUser()` for server code.
 - `src/components/app-header.tsx`: (app) header contents (server) and the household gate. Renders `household-switcher.tsx` (client Sheet) + display name + `log-out-button.tsx` (form POST to `/auth/logout`).
@@ -95,6 +98,7 @@ Env vars (in `.env.local`; names listed in `.env.example`), found in the Supabas
 
 - `NEXT_PUBLIC_SUPABASE_URL`: project URL, `https://<project-ref>.supabase.co`
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: publishable key (`sb_publishable_...`)
+- `OFF_USER_AGENT` (server only): User-Agent for Open Food Facts, `"FoodSense/0.1 (your-contact-email)"`. OFF requires an app name and contact; never hard-code a real email. Empty = barcode lookups report "unavailable".
 - `NEXT_PUBLIC_SITE_URL` (optional): the site's public URL, used for OAuth redirects. Empty = taken from the request (fine for localhost and Vercel); set it in production.
 
 ## Auth (Supabase email + password)
@@ -154,6 +158,8 @@ Migration workflow (never use `drizzle-kit push`):
 
 `npm run db:studio` opens Drizzle Studio to browse data.
 
+`npm run db:remap-products` re-runs `mapOffCategories()` on cached Open Food Facts products (from their stored `off_categories`) and updates `category_slug` where the result changed; it never touches `source = user` products and keeps the current category when the mapping finds nothing. Run it after changing `category-mapping.ts` (and after `db:seed` if categories were added).
+
 `npm run db:seed` upserts reference data (categories + shelf_life_rules) from `src/db/seed.ts`. Safe to re-run; run it after migrating. To change a shelf life, edit the seed and re-run it. The seed makes its own connection (`DIRECT_URL`, else `DATABASE_URL`) because `@/db` is server-only.
 
 Env vars (Supabase dashboard → Connect):
@@ -166,7 +172,7 @@ Env vars (Supabase dashboard → Connect):
 
 Tables (`src/db/schema/inventory.ts`):
 
-- `categories`: reference data, keyed by `slug` (e.g. `dairy`). Has a `default_location` and an `avg_price_cents` (for waste estimates). Filled by the seed.
+- `categories`: reference data, keyed by `slug` (e.g. `dairy`). 21 categories; keep the list short (about 20–22) and `other` last (sort order follows the seed list). Oils & vinegars, Baking and Spices & herbs are separate from Sauces & spreads. Has a `default_location` and an `avg_price_cents` (for waste estimates). Filled by the seed.
 - `shelf_life_rules`: days per (category, location), unique on that pair. Starter values from USDA FoodKeeper (`source = "USDA FoodKeeper (approx.)"`), conservative where unsure.
 - `inventory_items`: a household's food. `status` is `active` / `used` / `wasted`; items aren't deleted when eaten or binned, their status changes. `expiry_date` is always set. `version` starts at 1; bump it on every edit (for resolving conflicting edits later). `unit` is text, limited by a check constraint to `ITEM_UNITS`. `category_slug` is `on delete restrict`.
 - `item_events`: **the history and waste log** (added, used, partly_used, wasted, moved, edited). Feeds the waste dashboard and adaptive predictions. Every change to an item should write an event. Each row stores a snapshot of the item (name, category, quantity, unit, location, price), so it survives the item being deleted (`item_id` is set null). `category_slug` there is a plain value, not a foreign key, for the same reason. Moves also fill `from_location` / `to_location`.
@@ -223,6 +229,21 @@ Rules for item data:
 - The tab bar reads `usePathname()`, which is request data on dynamic routes like `/inventory/[id]/edit`, so the layout renders it inside `<Suspense>` (fallback: `BottomNavTabs` with no tab highlighted). Read `params` inside `<Suspense>` too.
 - Don't name server actions `use…`: the hooks lint rule treats them as hooks.
 - The edit page keys `ItemForm` by `version` (so a conflict reloads fresh values). A successful save also bumps the version and remounts the form, so react to an edit's result inside the `useActionState` action itself (toast + `router.push("/inventory")`), never in a `useEffect` on the state.
+
+## Barcodes and the products cache
+
+- **Normalization** (`normalizeBarcode`, `src/lib/barcode.ts`): strips spaces/dashes, validates the GS1 check digit, and returns one canonical key per product: EAN-13 and EAN-8 as they are; UPC-A (12) as 13-digit EAN with a leading 0; UPC-E (8 digits, when not a valid EAN-8) expanded to UPC-A, then the same; a GTIN-14 starting with 0 as the EAN-13 inside. Always normalize before reading or writing `products` or `inventory_items.product_barcode`.
+- **`products`** (`src/db/schema/products.ts`): shared by all households, keyed by the canonical barcode. `source` = `open_food_facts` | `user`, `lookup_status` = `found` | `not_found` (not_found rows have no name). `category_slug` comes from `mapOffCategories()` (most specific OFF tag first; within a tag, rule order decides, e.g. oils before condiments; returns null rather than guessing) or the user. When it's null, the barcode form leaves the category empty, says "Pick a category" and blocks saving; the chosen category is then saved to the product (`rememberUserProduct`) so the next scan is prefilled. `inventory_items.product_barcode` links an item to its product (set null if the product is deleted).
+- **Lookup order** (`lookupBarcode`, `src/lib/barcode-actions.ts`; logged-in user with an active household): 1) our table: `found` → return it; `not_found` checked within 7 days → not found; 2) otherwise Open Food Facts, and the answer is saved (`saveOffLookup`). OFF network errors, timeouts (3 s), rate limits and 5xx are **"unavailable", never "not found"**. Returns the product plus a suggested category, its default location and the predicted expiry, to prefill the form.
+- **Who may overwrite what** (`src/lib/products.ts`): OFF data never overwrites a `user` product; a not-found answer never overwrites a `found` row; user input (`rememberUserProduct`, called by `addInventoryItem` when the form has a `productBarcode`) only fills a barcode with no row or a `not_found` row, so found products (from OFF or other users) are never changed by user input.
+- **Open Food Facts client** (`src/lib/open-food-facts.ts`): v2 product endpoint with `fields=product_name,brands,quantity,categories_tags,image_front_small_url`, User-Agent from `OFF_USER_AGENT`. Image URLs are kept only from `https://images.openfoodfacts.org` (the only host allowed in `next.config.ts` `images.remotePatterns`). The product card renders them with `unoptimized` (they're already 200 px thumbnails; the optimizer timed out waiting on OFF) and falls back to an icon on error.
+- **UI**: `/add/barcode` takes a typed barcode (the camera scanner goes in the marked slot and calls the same `startLookup`). `BarcodeLookupFlow` (render with `key={barcode}`) shows found (product card + prefilled `ItemForm`), not found ("We don't know this product yet…" + form with the barcode), or unavailable (Try again / Add manually). Saving uses `addInventoryItem`, which still recomputes the expiry on the server.
+
+## Produce PLU codes
+
+- PLU codes are the numbers on fruit/vegetable stickers, not barcodes. `classifyCode()` (`src/lib/barcode.ts`) tells them apart: **4 digits, 3000–4999** = conventional produce (4011 = bananas); **5 digits starting with 9** = organic, stored and looked up as the 4-digit code with `organic = true` (94011 → 4011). The old "8" (GMO) prefix is no longer used and is rejected; any other 4- or 5-digit input is invalid. Everything else goes to `normalizeBarcode()`.
+- `plu_codes` (shared by all households): `code` (4 digits), `name`, `category_slug`, `default_location` (only when it differs from the category's default, e.g. bananas, onions, potatoes, tomatoes → pantry), `source` = `seed` | `user`. `npm run db:seed` upserts ~60 common codes from the IFPS list (the official list wins over user-named rows for the same code).
+- **PLU lookups never call Open Food Facts** (it doesn't have them): `lookupBarcode` checks `plu_codes` only. Found → prefill name ("Organic …" via `organicName()` for 9-prefixed codes), category, location (the code's `default_location`, else the category's), unit "item", and the predicted expiry. Not found → "We don't know this produce code yet…"; on save `addInventoryItem` (hidden `pluCode` / `pluOrganic` fields) inserts the code with `source = user` and the base name (`stripOrganic()`), with `ON CONFLICT DO NOTHING`: user input never overwrites seed rows or a code someone already named.
 
 ## Next.js version note
 

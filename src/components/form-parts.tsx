@@ -71,17 +71,20 @@ export function SubmitButton({
   pending,
   label,
   pendingLabel,
+  disabled = false,
 }: {
   pending: boolean;
   label: string;
   pendingLabel: string;
+  /** Block submitting (e.g. a required choice is missing). */
+  disabled?: boolean;
 }) {
   return (
     <Button
       type="submit"
       size="lg"
       className="h-11 w-full text-base"
-      disabled={pending}
+      disabled={pending || disabled}
       aria-busy={pending}
     >
       {pending && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}

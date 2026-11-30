@@ -3,3 +3,5 @@
 export * from "./profiles";
 export * from "./households";
 export * from "./inventory";
+export * from "./products";
+export * from "./plu-codes";

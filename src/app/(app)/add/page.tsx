@@ -29,11 +29,21 @@ export default function AddPage() {
             <ChevronRight className="size-5 text-muted-foreground" aria-hidden="true" />
           </Link>
         </li>
-        <ComingSoonOption
-          icon={ScanBarcode}
-          title="Scan barcode"
-          description="Point your camera at a product's barcode."
-        />
+        <li>
+          <Link
+            href="/add/barcode"
+            className={`${cardClass} transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none active:bg-muted`}
+          >
+            <OptionIcon icon={ScanBarcode} />
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-semibold">Scan barcode</span>
+              <span className="block text-sm text-muted-foreground">
+                Look up a product by its barcode and add it in one tap.
+              </span>
+            </span>
+            <ChevronRight className="size-5 text-muted-foreground" aria-hidden="true" />
+          </Link>
+        </li>
         <ComingSoonOption
           icon={ReceiptText}
           title="Scan receipt"

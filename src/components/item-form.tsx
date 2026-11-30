@@ -75,11 +75,34 @@ export type EditableItem = {
   priceCents: number | null;
 };
 
+/** Add mode: values to start with (e.g. from a barcode lookup). */
+export type ItemPrefill = {
+  name?: string;
+  categorySlug?: string | null;
+  location?: StorageLocation | null;
+  unit?: ItemUnit;
+  /** Saved on the item and, if we had no details for it, remembered as a product. */
+  productBarcode?: string;
+  /** A produce PLU code (4-digit base code) we didn't know; remembered on save. */
+  pluCode?: string;
+  /** The PLU was scanned with the organic "9" prefix. */
+  pluOrganic?: boolean;
+};
+
 type Props = {
   categories: CategoryOption[];
   shelfLife: ShelfLifeTable;
   members: { id: string; name: string }[];
-} & ({ mode: "add"; householdId: string } | { mode: "edit"; item: EditableItem });
+} & (
+  | {
+      mode: "add";
+      householdId: string;
+      prefill?: ItemPrefill;
+      /** Replaces the default "Add another" (which just clears the form). */
+      addAnother?: { label: string; onClick: () => void };
+    }
+  | { mode: "edit"; item: EditableItem }
+);
 
 function centsToDollars(cents: number | null): string {
   return cents === null ? "" : (cents / 100).toFixed(2);
@@ -97,6 +120,7 @@ function formatExpiry(date: CalendarDate, today: CalendarDate) {
 export function ItemForm(props: Props) {
   const { mode, categories, shelfLife, members } = props;
   const item = mode === "edit" ? props.item : null;
+  const prefill = mode === "add" ? props.prefill : undefined;
   const router = useRouter();
   const [state, formAction, pending] = useActionState(
     async (prev: ItemFormState, formData: FormData): Promise<ItemFormState> => {
@@ -120,11 +144,15 @@ export function ItemForm(props: Props) {
   );
   const today = useToday();
 
-  const [name, setName] = useState(item?.name ?? "");
-  const [categorySlug, setCategorySlug] = useState(item?.categorySlug ?? "");
+  const [name, setName] = useState(item?.name ?? prefill?.name ?? "");
+  const [categorySlug, setCategorySlug] = useState(
+    item?.categorySlug ?? prefill?.categorySlug ?? "",
+  );
   const [quantity, setQuantity] = useState(item ? String(item.quantity) : "1");
-  const [unit, setUnit] = useState<ItemUnit>(item?.unit ?? "item");
-  const [location, setLocation] = useState<StorageLocation>(item?.location ?? "fridge");
+  const [unit, setUnit] = useState<ItemUnit>(item?.unit ?? prefill?.unit ?? "item");
+  const [location, setLocation] = useState<StorageLocation>(
+    item?.location ?? prefill?.location ?? "fridge",
+  );
   // Once a location is picked (or when editing), choosing a category no
   // longer changes it.
   const [locationChosen, setLocationChosen] = useState(mode === "edit");
@@ -152,6 +180,10 @@ export function ItemForm(props: Props) {
   const errors = state.status === "error" ? state.fieldErrors : {};
   const effectivePurchaseDate = purchaseDate ?? today;
   const category = categories.find((c) => c.slug === categorySlug);
+  // Barcode adds can arrive without a category (the product's category is
+  // unknown): ask for one and block saving until it's chosen.
+  const needsCategory =
+    mode === "add" && Boolean(prefill?.productBarcode || prefill?.pluCode) && !categorySlug;
   // Same function the server uses to compute the saved expiry.
   const shelfLifeDays = category
     ? resolveShelfLifeDays({
@@ -182,9 +214,15 @@ export function ItemForm(props: Props) {
         <CheckCircle2 className="mx-auto size-10 text-primary" aria-hidden="true" />
         <p className="text-lg font-semibold">Added {state.itemName}</p>
         <div className="flex flex-col gap-3">
-          <Button size="lg" className="h-11 text-base" onClick={addAnother}>
-            Add another
-          </Button>
+          {props.mode === "add" && props.addAnother ? (
+            <Button size="lg" className="h-11 text-base" onClick={props.addAnother.onClick}>
+              {props.addAnother.label}
+            </Button>
+          ) : (
+            <Button size="lg" className="h-11 text-base" onClick={addAnother}>
+              Add another
+            </Button>
+          )}
           <Button
             size="lg"
             variant="outline"
@@ -221,6 +259,9 @@ export function ItemForm(props: Props) {
         <>
           <input type="hidden" name="householdId" value={props.householdId} />
           <input type="hidden" name="usePrinted" value={String(usePrinted)} />
+          <input type="hidden" name="productBarcode" value={prefill?.productBarcode ?? ""} />
+          <input type="hidden" name="pluCode" value={prefill?.pluCode ?? ""} />
+          <input type="hidden" name="pluOrganic" value={prefill?.pluOrganic ? "true" : ""} />
         </>
       ) : (
         <>
@@ -252,7 +293,7 @@ export function ItemForm(props: Props) {
         <NativeSelect
           id="categorySlug"
           name="categorySlug"
-          className="w-full"
+          className={cn("w-full", needsCategory && "rounded-lg ring-2 ring-amber-400")}
           value={categorySlug}
           onChange={(e) => {
             const slug = e.target.value;
@@ -261,6 +302,9 @@ export function ItemForm(props: Props) {
             if (next && !locationChosen) setLocation(next.defaultLocation);
           }}
           {...errorProps(errors.categorySlug, "categorySlug")}
+          {...(needsCategory && !errors.categorySlug
+            ? { "aria-describedby": "categorySlug-hint", "aria-required": true }
+            : {})}
         >
           <NativeSelectOption value="" disabled>
             Choose a category
@@ -271,6 +315,11 @@ export function ItemForm(props: Props) {
             </NativeSelectOption>
           ))}
         </NativeSelect>
+        {needsCategory && !errors.categorySlug && (
+          <p id="categorySlug-hint" className="text-sm font-medium text-amber-700 dark:text-amber-400">
+            Pick a category
+          </p>
+        )}
       </FormField>
 
       <div className="grid grid-cols-[1fr_1fr] gap-3">
@@ -441,7 +490,12 @@ export function ItemForm(props: Props) {
       </FormField>
 
       {mode === "add" ? (
-        <SubmitButton pending={pending} label="Add item" pendingLabel="Adding…" />
+        <SubmitButton
+          pending={pending}
+          label={needsCategory ? "Pick a category to add" : "Add item"}
+          pendingLabel="Adding…"
+          disabled={needsCategory}
+        />
       ) : (
         <div className="flex flex-col gap-3">
           <SubmitButton pending={pending} label="Save changes" pendingLabel="Saving…" />

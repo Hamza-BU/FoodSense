@@ -11,7 +11,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
     "test": "vitest run",
-    "db:seed": "tsx src/db/seed.ts"
+    "db:seed": "tsx src/db/seed.ts",
+    "db:remap-products": "tsx src/db/remap-products.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

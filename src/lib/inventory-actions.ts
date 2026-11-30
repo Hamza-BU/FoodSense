@@ -21,6 +21,7 @@ import {
   today,
 } from "@/lib/expiry";
 import { getShelfLifeDays } from "@/lib/expiry-server";
+import { classifyCode, normalizeBarcode, stripOrganic } from "@/lib/barcode";
 import { getMembership, requireActiveHousehold } from "@/lib/household";
 import {
   getItemForUser,
@@ -29,6 +30,8 @@ import {
   VersionConflictError,
 } from "@/lib/item-access";
 import { eventSnapshot } from "@/lib/item-math";
+import { rememberUserPlu } from "@/lib/plu";
+import { rememberUserProduct } from "@/lib/products";
 
 // Add and edit (the item form). Like the household actions, each one:
 //  1. gets the user from the verified session (requireUser),
@@ -137,6 +140,33 @@ const addItemSchema = z
     ...itemFields,
     usePrinted: z.enum(["true", "false"]).transform((v) => v === "true"),
     printedDate: z.string().trim(),
+    // Set when adding from a barcode scan; normalized below.
+    productBarcode: z
+      .string()
+      .trim()
+      .transform((v, ctx) => {
+        if (!v) return null;
+        const normalized = normalizeBarcode(v);
+        if (!normalized.ok) {
+          ctx.addIssue({ code: "custom", message: normalized.error });
+          return z.NEVER;
+        }
+        return normalized.barcode;
+      }),
+    // Set when adding from a produce PLU code (4-digit base code).
+    pluCode: z
+      .string()
+      .trim()
+      .transform((v, ctx) => {
+        if (!v) return null;
+        const classified = classifyCode(v);
+        if (classified.kind !== "plu" || classified.organic) {
+          ctx.addIssue({ code: "custom", message: "Invalid produce code." });
+          return z.NEVER;
+        }
+        return classified.code;
+      }),
+    pluOrganic: z.enum(["true", "false", ""]).transform((v) => v === "true"),
   })
   .superRefine((data, ctx) => {
     checkPurchaseDate(ctx, data.purchaseDate);
@@ -222,13 +252,18 @@ function fieldError(field: ItemFormField, message: string): ItemFormState {
   return { status: "error", fieldErrors: { [field]: message } };
 }
 
-async function categoryExists(slug: string): Promise<boolean> {
+/** The category's default location, or null if there's no such category. */
+async function categoryDefaultLocation(slug: string) {
   const [category] = await db
-    .select({ slug: categories.slug })
+    .select({ defaultLocation: categories.defaultLocation })
     .from(categories)
     .where(eq(categories.slug, slug))
     .limit(1);
-  return Boolean(category);
+  return category?.defaultLocation ?? null;
+}
+
+async function categoryExists(slug: string): Promise<boolean> {
+  return (await categoryDefaultLocation(slug)) !== null;
 }
 
 // --------------------------------------------------------------------- add
@@ -244,6 +279,9 @@ export async function addInventoryItem(
     ...itemFieldValues(formData),
     usePrinted: formString(formData, "usePrinted") || "false",
     printedDate: formString(formData, "printedDate"),
+    productBarcode: formString(formData, "productBarcode"),
+    pluCode: formString(formData, "pluCode"),
+    pluOrganic: formString(formData, "pluOrganic"),
   });
   if (!parsed.success) return validationError(parsed.error);
   const input = parsed.data;
@@ -261,9 +299,8 @@ export async function addInventoryItem(
     };
   }
 
-  if (!(await categoryExists(input.categorySlug))) {
-    return fieldError("categorySlug", "Choose a category.");
-  }
+  const defaultLocation = await categoryDefaultLocation(input.categorySlug);
+  if (!defaultLocation) return fieldError("categorySlug", "Choose a category.");
   if (input.ownerId && !(await getMembership(input.ownerId, household.id))) {
     return fieldError("ownerId", "That person isn't in this household.");
   }
@@ -279,6 +316,31 @@ export async function addInventoryItem(
   let itemId: string;
   try {
     itemId = await db.transaction(async (tx) => {
+      if (input.productBarcode) {
+        // A barcode we had no details for: remember what the user entered
+        // (found products keep their details; only a missing category is filled in).
+        // Before the item insert, which references products.
+        await rememberUserProduct(tx, {
+          barcode: input.productBarcode,
+          name: input.name,
+          categorySlug: input.categorySlug,
+          userId: user.id,
+        });
+      }
+
+      if (input.pluCode) {
+        // A produce code we didn't know: remember it (base name, without
+        // "Organic"). Never overwrites seed rows or codes already named.
+        await rememberUserPlu(tx, {
+          code: input.pluCode,
+          name: input.pluOrganic ? stripOrganic(input.name) : input.name,
+          categorySlug: input.categorySlug,
+          location: input.location,
+          categoryDefaultLocation: defaultLocation,
+          userId: user.id,
+        });
+      }
+
       const [item] = await tx
         .insert(inventoryItems)
         .values({
@@ -294,6 +356,7 @@ export async function addInventoryItem(
           ownerId: input.ownerId || null,
           priceCents: input.price,
           createdBy: user.id,
+          productBarcode: input.productBarcode,
         })
         .returning();
 

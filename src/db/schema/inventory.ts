@@ -15,6 +15,7 @@ import {
 
 import { ITEM_UNITS } from "../constants";
 import { households } from "./households";
+import { products } from "./products";
 import { profiles } from "./profiles";
 
 // RLS is on for these tables, with no policies yet. Policies will be added when
@@ -94,6 +95,11 @@ export const inventoryItems = pgTable(
     ownerId: uuid("owner_id").references(() => profiles.id, { onDelete: "set null" }),
     status: itemStatus("status").notNull().default("active"),
     priceCents: integer("price_cents"),
+    // The scanned barcode, if any (products.barcode). Set null if the product
+    // row is ever deleted; the item itself stays.
+    productBarcode: text("product_barcode").references(() => products.barcode, {
+      onDelete: "set null",
+    }),
     // Bumped on every edit, for resolving conflicting edits later.
     version: integer("version").notNull().default(1),
     createdBy: uuid("created_by").references(() => profiles.id, { onDelete: "set null" }),
