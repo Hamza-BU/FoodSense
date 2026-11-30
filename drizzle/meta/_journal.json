@@ -29,6 +29,13 @@
       "when": 1795923893623,
       "tag": "0003_delete_empty_households",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796053207600,
+      "tag": "0004_inventory",
+      "breakpoints": true
     }
   ]
 }

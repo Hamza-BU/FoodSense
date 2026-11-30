@@ -2,3 +2,4 @@
 // Don't re-export authUsers (Supabase owns the auth schema).
 export * from "./profiles";
 export * from "./households";
+export * from "./inventory";

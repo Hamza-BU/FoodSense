@@ -37,6 +37,7 @@ npm run dev     # start the dev server (Turbopack) at http://localhost:3000
 npm run build   # production build
 npm run lint    # run ESLint
 npm run start   # serve the production build (run `npm run build` first)
+npm test        # run unit tests once (Vitest)
 ```
 
 ## Project structure
@@ -61,6 +62,9 @@ npm run start   # serve the production build (run `npm run build` first)
 - `src/app/(app)/household/`: household settings (rename, invite code, members, leave). Not a bottom tab; reached from the household switcher.
 - `src/lib/household.ts`: household data access (`getActiveHousehold`, `requireActiveHousehold`, `getMembership`, …).
 - `src/lib/household-actions.ts`: household server actions.
+- `src/lib/expiry.ts`: pure expiry/date functions (usable anywhere). `src/lib/expiry-server.ts`: `getShelfLifeDays()` (server-only, reads the db).
+- `src/db/seed.ts`: seeds categories and shelf-life rules (`npm run db:seed`).
+- Unit tests live next to the code as `*.test.ts` (Vitest; config in `vitest.config.mts`).
 
 ## Supabase
 
@@ -134,11 +138,32 @@ Migration workflow (never use `drizzle-kit push`):
 
 `npm run db:studio` opens Drizzle Studio to browse data.
 
+`npm run db:seed` upserts reference data (categories + shelf_life_rules) from `src/db/seed.ts`. Safe to re-run; run it after migrating. To change a shelf life, edit the seed and re-run it. The seed makes its own connection (`DIRECT_URL`, else `DATABASE_URL`) because `@/db` is server-only.
+
 Env vars (Supabase dashboard → Connect):
 
 - `DATABASE_URL`: Transaction pooler, port 6543. Used by the app (`prepare: false` is required).
 - `DIRECT_URL`: Session pooler, port 5432. Used by drizzle-kit for migrations.
 - Theme colors are shadcn CSS variables in `src/app/globals.css`. The primary color is the brand green.
+
+## Inventory
+
+Tables (`src/db/schema/inventory.ts`):
+
+- `categories`: reference data, keyed by `slug` (e.g. `dairy`). Has a `default_location` and an `avg_price_cents` (for waste estimates). Filled by the seed.
+- `shelf_life_rules`: days per (category, location), unique on that pair. Starter values from USDA FoodKeeper (`source = "USDA FoodKeeper (approx.)"`), conservative where unsure.
+- `inventory_items`: a household's food. `status` is `active` / `used` / `wasted`; items aren't deleted when eaten or binned, their status changes. `expiry_date` is always set. `version` starts at 1; bump it on every edit (for resolving conflicting edits later). `unit` is text, limited by a check constraint to `ITEM_UNITS`. `category_slug` is `on delete restrict`.
+- `item_events`: **the history and waste log** (added, used, partly_used, wasted, moved, edited). Feeds the waste dashboard and adaptive predictions. Every change to an item should write an event. Each row stores a snapshot of the item (name, category, quantity, unit, location, price), so it survives the item being deleted (`item_id` is set null). `category_slug` there is a plain value, not a foreign key, for the same reason. Moves also fill `from_location` / `to_location`.
+- Enums: `storage_location` (fridge, freezer, pantry), `item_status`, `expiry_source` (predicted, printed, manual), `item_event_type`.
+- Like every household-scoped table, queries on `inventory_items` and `item_events` must be scoped by a membership-verified household id.
+
+**Dates** (`purchase_date`, `expiry_date`) are calendar dates: `"YYYY-MM-DD"` strings end to end (Drizzle `date` with `mode: "string"`). Never convert them to `Date` objects; use the helpers in `src/lib/expiry.ts` (`addDays`, `minDate`, `today(timeZone)`). Pass the user's timezone to `today()`, since the server runs in UTC.
+
+**How expiry is predicted** (`src/lib/expiry.ts`):
+
+- New item: `predictExpiryDate()`. A printed date wins (`expiry_source = printed`); otherwise `purchase_date + days` (`predicted`). If the user types a date, store it as `manual`.
+- `days` comes from `getShelfLifeDays(categorySlug, location)` (`src/lib/expiry-server.ts`). With no rule, it falls back to `FALLBACK_SHELF_LIFE_DAYS`: 3 fridge, 90 freezer, 30 pantry.
+- Moving: `expiryAfterMove()`. Into the freezer, the clock restarts at today + freezer days (unless the item has already expired, which keeps its date). Any other move gives today + the new location's days, capped at the current expiry, so a move never makes food look fresher.
 
 ## Next.js version note
 
