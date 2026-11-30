@@ -13,6 +13,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+import { ITEM_UNITS } from "../constants";
 import { households } from "./households";
 import { profiles } from "./profiles";
 
@@ -34,9 +35,9 @@ export const itemEventType = pgEnum("item_event_type", [
   "edited",
 ]);
 
-// Allowed values for inventory_items.unit. Kept as text (not an enum) so adding
-// a unit is a check-constraint change, not an enum migration.
-export const ITEM_UNITS = ["item", "g", "kg", "ml", "l", "oz", "lb", "pack", "bunch"] as const;
+// inventory_items.unit is text (not an enum) limited by a check constraint to
+// ITEM_UNITS, so adding a unit is a check-constraint change, not an enum migration.
+export { ITEM_UNITS, type ItemUnit } from "../constants";
 
 // Reference data, filled by src/db/seed.ts. Not household-scoped.
 export const categories = pgTable("categories", {
@@ -157,7 +158,6 @@ export type StorageLocation = (typeof storageLocation.enumValues)[number];
 export type ItemStatus = (typeof itemStatus.enumValues)[number];
 export type ExpirySource = (typeof expirySource.enumValues)[number];
 export type ItemEventType = (typeof itemEventType.enumValues)[number];
-export type ItemUnit = (typeof ITEM_UNITS)[number];
 
 export type Category = typeof categories.$inferSelect;
 export type NewCategory = typeof categories.$inferInsert;

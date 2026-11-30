@@ -63,6 +63,13 @@ npm test        # run unit tests once (Vitest)
 - `src/lib/household.ts`: household data access (`getActiveHousehold`, `requireActiveHousehold`, `getMembership`, …).
 - `src/lib/household-actions.ts`: household server actions.
 - `src/lib/expiry.ts`: pure expiry/date functions (usable anywhere). `src/lib/expiry-server.ts`: `getShelfLifeDays()` (server-only, reads the db).
+- `src/lib/expiry-status.ts`: days-until-expiry, list grouping and badge labels (pure, takes `today`).
+- `src/hooks/use-today.ts`: `useToday()`, the device's local date in client components (null until hydrated).
+- `src/lib/inventory.ts`: inventory data access (server-only). `src/lib/inventory-actions.ts`: inventory server actions.
+- `src/db/constants.ts`: dependency-free values (`ITEM_UNITS`) that client components can import. Client code must not import values from `@/db/schema` (it pulls in Drizzle); `import type` is fine.
+- `src/components/storage-locations.ts`: fridge/freezer/pantry labels and icons.
+- `src/app/(app)/add/`: the add hub (`page.tsx`) and `manual/` (manual add form).
+- `src/app/(app)/inventory/`: the inventory list (`inventory-list.tsx` is the client list).
 - `src/db/seed.ts`: seeds categories and shelf-life rules (`npm run db:seed`).
 - Unit tests live next to the code as `*.test.ts` (Vitest; config in `vitest.config.mts`).
 
@@ -162,8 +169,20 @@ Tables (`src/db/schema/inventory.ts`):
 **How expiry is predicted** (`src/lib/expiry.ts`):
 
 - New item: `predictExpiryDate()`. A printed date wins (`expiry_source = printed`); otherwise `purchase_date + days` (`predicted`). If the user types a date, store it as `manual`.
-- `days` comes from `getShelfLifeDays(categorySlug, location)` (`src/lib/expiry-server.ts`). With no rule, it falls back to `FALLBACK_SHELF_LIFE_DAYS`: 3 fridge, 90 freezer, 30 pantry.
+- `days` comes from `resolveShelfLifeDays()` in `src/lib/expiry.ts`, the one function both the add form's preview and the server (`getShelfLifeDays()` in `src/lib/expiry-server.ts`) use, so they always agree. With a rule for the category + location, it uses that. With no rule (the location doesn't suit the food, e.g. raw meat in the pantry): `PERISHABLE_CATEGORIES` get 0 days (expires on the purchase date), other categories get their shortest rule in any location. `FALLBACK_SHELF_LIFE_DAYS` (3 fridge, 90 freezer, 30 pantry) applies only to a category with no rules at all.
+- Unsuitable locations aren't blocked: the add form shows a warning under the location control with a one-tap "Move to <default location>" button. A printed date still wins over everything.
 - Moving: `expiryAfterMove()`. Into the freezer, the clock restarts at today + freezer days (unless the item has already expired, which keeps its date). Any other move gives today + the new location's days, capped at the current expiry, so a move never makes food look fresher.
+
+**The server always recomputes expiry.** Any action that saves an expiry date gets the shelf-life days itself (`getShelfLifeDays`) and calls `predictExpiryDate()` / `expiryAfterMove()` on the server. A date the client works out (like the add form's live preview) is only for display: it's never sent to the server or trusted. The only client dates the server stores are ones the user entered: the purchase date and a printed date.
+
+## Adding items and the inventory list
+
+- `/add` is a hub: "Add manually" links to `/add/manual`. "Scan barcode" and "Scan receipt" are disabled "Coming soon" cards.
+- `/add/manual`: a server component loads the categories, the shelf-life table and the household members, and passes them to the client form `manual-add-form.tsx`. Choosing a category sets the location to its `default_location` unless the user already picked a location. The form previews the predicted expiry live from the passed-in rules (or the "printed date" toggle's date).
+- `addInventoryItem` (`src/lib/inventory-actions.ts`): `requireUser()`, zod validation, `requireActiveHousehold()` (rejects the submit if the form's household isn't the active one any more), checks the category exists and the owner is a household member, recomputes the expiry, then inserts the `inventory_items` row and an `added` `item_events` row in one transaction, and calls `revalidatePath("/inventory")`. Field errors come back per field; prices are entered in dollars and stored as cents.
+- The form submits through `onSubmit` + `startTransition`, not `action={...}`: React resets a form after a form action, which breaks controlled selects and date inputs.
+- `/inventory` ("Expiring soon"): the server loads active items for the active household, sorted by `expiry_date`. The client list groups them (Expired, Today, Tomorrow, This week = 2–7 days, Later) and picks badges (red: expired/today, amber: 1–3 days, neutral otherwise).
+- **"Today" is the device's date, not the server's.** Anything that depends on today (grouping, badges, default purchase date, the expiry preview) runs in a client component using `useToday()`, and renders a skeleton until hydration. Date logic takes `today` as a parameter so it's testable.
 
 ## Next.js version note
 

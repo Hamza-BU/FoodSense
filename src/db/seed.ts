@@ -28,8 +28,9 @@ type CategorySeed = Omit<NewCategory, "sortOrder"> & {
 
 // Starter values, rounded down from USDA FoodKeeper guidance and taking the
 // shorter end of each range (and the more perishable foods in each category).
-// Refine later, e.g. from item_events. A missing location means "no rule"; the
-// app then uses FALLBACK_SHELF_LIFE_DAYS (src/lib/expiry.ts).
+// Refine later, e.g. from item_events. A missing location means "no rule": the
+// location doesn't suit the food, and resolveShelfLifeDays (src/lib/expiry.ts)
+// picks a cautious value (0 days if perishable, else the shortest rule).
 const CATEGORIES: CategorySeed[] = [
   {
     slug: "fruit",

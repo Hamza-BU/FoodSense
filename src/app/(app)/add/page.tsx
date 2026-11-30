@@ -1,28 +1,76 @@
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { ChevronRight, PencilLine, ReceiptText, ScanBarcode } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+
+export const metadata: Metadata = { title: "Add food · FoodSense" };
+
+const cardClass =
+  "flex min-h-24 w-full items-center gap-4 rounded-xl border bg-card p-4 text-card-foreground";
 
 export default function AddPage() {
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold tracking-tight">Add food</h1>
-      <Card>
-        <CardHeader>
-          <CardTitle>Coming soon</CardTitle>
-          <CardDescription>Quick ways to add items.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
-            <li>Scan a barcode</li>
-            <li>Snap a photo of your receipt</li>
-            <li>Enter an item manually</li>
-          </ul>
-        </CardContent>
-      </Card>
+      <ul className="space-y-3">
+        <li>
+          <Link
+            href="/add/manual"
+            className={`${cardClass} transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none active:bg-muted`}
+          >
+            <OptionIcon icon={PencilLine} />
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-semibold">Add manually</span>
+              <span className="block text-sm text-muted-foreground">
+                Type in the name, category and where it&apos;s stored.
+              </span>
+            </span>
+            <ChevronRight className="size-5 text-muted-foreground" aria-hidden="true" />
+          </Link>
+        </li>
+        <ComingSoonOption
+          icon={ScanBarcode}
+          title="Scan barcode"
+          description="Point your camera at a product's barcode."
+        />
+        <ComingSoonOption
+          icon={ReceiptText}
+          title="Scan receipt"
+          description="Snap your receipt to add a whole shop at once."
+        />
+      </ul>
     </div>
+  );
+}
+
+function OptionIcon({ icon: Icon }: { icon: typeof PencilLine }) {
+  return (
+    <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+      <Icon className="size-6" aria-hidden="true" />
+    </span>
+  );
+}
+
+function ComingSoonOption({
+  icon,
+  title,
+  description,
+}: {
+  icon: typeof PencilLine;
+  title: string;
+  description: string;
+}) {
+  return (
+    <li>
+      <div className={`${cardClass} opacity-60`} aria-disabled="true">
+        <OptionIcon icon={icon} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-base font-semibold">{title}</span>
+          <span className="block text-sm text-muted-foreground">{description}</span>
+        </span>
+        <Badge variant="secondary">Coming soon</Badge>
+      </div>
+    </li>
   );
 }

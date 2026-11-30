@@ -1,0 +1,97 @@
+import "server-only";
+
+import { and, asc, eq } from "drizzle-orm";
+
+import { db } from "@/db";
+import {
+  categories,
+  inventoryItems,
+  profiles,
+  shelfLifeRules,
+  type ItemUnit,
+  type StorageLocation,
+} from "@/db/schema";
+import type { CategoryShelfLife } from "@/lib/expiry";
+
+// Inventory data access. Functions that take a household id must only be
+// called with an id whose membership has already been verified (e.g. from
+// requireActiveHousehold()).
+
+export type CategoryOption = {
+  slug: string;
+  name: string;
+  defaultLocation: StorageLocation;
+};
+
+/** Days per location for each category slug. Missing = no rule (see resolveShelfLifeDays). */
+export type ShelfLifeTable = Record<string, CategoryShelfLife>;
+
+export async function getCategories(): Promise<CategoryOption[]> {
+  return db
+    .select({
+      slug: categories.slug,
+      name: categories.name,
+      defaultLocation: categories.defaultLocation,
+    })
+    .from(categories)
+    .orderBy(asc(categories.sortOrder), asc(categories.name));
+}
+
+export async function getShelfLifeTable(): Promise<ShelfLifeTable> {
+  const rows = await db
+    .select({
+      categorySlug: shelfLifeRules.categorySlug,
+      location: shelfLifeRules.location,
+      days: shelfLifeRules.days,
+    })
+    .from(shelfLifeRules);
+
+  const table: ShelfLifeTable = {};
+  for (const row of rows) {
+    (table[row.categorySlug] ??= {})[row.location] = row.days;
+  }
+  return table;
+}
+
+export type InventoryListItem = {
+  id: string;
+  name: string;
+  quantity: number;
+  unit: ItemUnit;
+  location: StorageLocation;
+  expiryDate: string;
+  categoryName: string;
+  ownerName: string | null;
+};
+
+/** Active items in a household, soonest expiry first. */
+export async function getActiveItems(householdId: string): Promise<InventoryListItem[]> {
+  const rows = await db
+    .select({
+      id: inventoryItems.id,
+      name: inventoryItems.name,
+      quantity: inventoryItems.quantity,
+      unit: inventoryItems.unit,
+      location: inventoryItems.location,
+      expiryDate: inventoryItems.expiryDate,
+      categoryName: categories.name,
+      ownerId: inventoryItems.ownerId,
+      ownerName: profiles.displayName,
+    })
+    .from(inventoryItems)
+    .innerJoin(categories, eq(categories.slug, inventoryItems.categorySlug))
+    .leftJoin(profiles, eq(profiles.id, inventoryItems.ownerId))
+    .where(
+      and(eq(inventoryItems.householdId, householdId), eq(inventoryItems.status, "active")),
+    )
+    .orderBy(
+      asc(inventoryItems.expiryDate),
+      asc(inventoryItems.name),
+      asc(inventoryItems.createdAt),
+    );
+
+  return rows.map(({ ownerId, ownerName, ...row }) => ({
+    ...row,
+    ownerName: ownerId ? (ownerName ?? "Unnamed member") : null,
+  }));
+}

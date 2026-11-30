@@ -6,6 +6,7 @@ import {
   isCalendarDate,
   minDate,
   predictExpiryDate,
+  resolveShelfLifeDays,
 } from "./expiry";
 
 describe("addDays", () => {
@@ -280,5 +281,76 @@ describe("expiryAfterMove", () => {
         }),
       ).toEqual({ expiryDate: "2027-01-15", expirySource: "printed" });
     });
+  });
+});
+
+describe("resolveShelfLifeDays", () => {
+  const meat = { fridge: 2, freezer: 120 };
+  const dryGoods = { pantry: 180, freezer: 365 };
+
+  it("uses the rule for the location when there is one", () => {
+    expect(
+      resolveShelfLifeDays({ categorySlug: "meat-poultry", location: "fridge", rules: meat }),
+    ).toEqual({ days: 2, basis: "rule" });
+  });
+
+  it("gives a perishable category 0 days where it has no rule (raw meat in the pantry)", () => {
+    const resolved = resolveShelfLifeDays({
+      categorySlug: "meat-poultry",
+      location: "pantry",
+      rules: meat,
+    });
+    expect(resolved).toEqual({ days: 0, basis: "perishable" });
+    // Expires on the purchase date itself.
+    expect(
+      predictExpiryDate({ purchaseDate: "2026-11-30", days: resolved.days }).expiryDate,
+    ).toBe("2026-11-30");
+  });
+
+  it("treats frozen food in the pantry as perishable", () => {
+    expect(
+      resolveShelfLifeDays({
+        categorySlug: "frozen-foods",
+        location: "pantry",
+        rules: { fridge: 2, freezer: 180 },
+      }),
+    ).toEqual({ days: 0, basis: "perishable" });
+  });
+
+  it("gives a non-perishable category its shortest rule where it has no rule", () => {
+    expect(
+      resolveShelfLifeDays({ categorySlug: "dry-goods", location: "fridge", rules: dryGoods }),
+    ).toEqual({ days: 180, basis: "shortest" });
+    expect(
+      resolveShelfLifeDays({
+        categorySlug: "canned-jarred",
+        location: "freezer",
+        rules: { pantry: 365, fridge: 4 },
+      }),
+    ).toEqual({ days: 4, basis: "shortest" });
+  });
+
+  it("uses the generic fallback only for a category with no rules at all", () => {
+    expect(
+      resolveShelfLifeDays({ categorySlug: "new-category", location: "pantry", rules: {} }),
+    ).toEqual({ days: 30, basis: "fallback" });
+    expect(
+      resolveShelfLifeDays({ categorySlug: "new-category", location: "fridge", rules: undefined }),
+    ).toEqual({ days: 3, basis: "fallback" });
+    // A perishable category is still 0 days, even with no rules.
+    expect(
+      resolveShelfLifeDays({ categorySlug: "seafood", location: "pantry", rules: undefined }),
+    ).toEqual({ days: 0, basis: "perishable" });
+  });
+
+  it("is overridden by a printed date, even when the rule is missing", () => {
+    const { days } = resolveShelfLifeDays({
+      categorySlug: "meat-poultry",
+      location: "pantry",
+      rules: meat,
+    });
+    expect(
+      predictExpiryDate({ purchaseDate: "2026-11-30", days, printedDate: "2026-12-04" }),
+    ).toEqual({ expiryDate: "2026-12-04", expirySource: "printed" });
   });
 });

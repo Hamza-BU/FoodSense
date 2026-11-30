@@ -14,14 +14,71 @@ export type PredictedSource = "predicted" | "printed";
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
-// Used when a (category, location) pair has no shelf_life_rules row. Chosen to
-// be safe rather than accurate: short enough that an unknown item gets flagged
-// early instead of being eaten after it's gone off.
+// Used only when a category has no shelf_life_rules rows at all (see
+// resolveShelfLifeDays). Chosen to be safe rather than accurate: short enough
+// that an unknown item gets flagged early instead of being eaten after it's
+// gone off.
 export const FALLBACK_SHELF_LIFE_DAYS: Record<Location, number> = {
   fridge: 3,
   freezer: 90,
   pantry: 30,
 };
+
+// Categories that go off quickly outside the right storage (fridge/freezer).
+// If one of these is put somewhere it has no rule for (raw meat in the pantry,
+// frozen food in the pantry), it's treated as expiring on the purchase date.
+export const PERISHABLE_CATEGORIES: ReadonlySet<string> = new Set([
+  "meat-poultry",
+  "seafood",
+  "dairy",
+  "cheese",
+  "eggs",
+  "deli-cooked-meat",
+  "leftovers",
+  "leafy-greens",
+  "frozen-foods",
+]);
+
+/** A category's shelf_life_rules days, by location. Missing = no rule. */
+export type CategoryShelfLife = Partial<Record<Location, number>>;
+
+export type ShelfLifeResolution = {
+  days: number;
+  /**
+   * rule: a shelf_life_rules row for this category + location.
+   * perishable: no rule, perishable category, so 0 days.
+   * shortest: no rule, so the category's shortest rule anywhere.
+   * fallback: the category has no rules at all, so FALLBACK_SHELF_LIFE_DAYS.
+   */
+  basis: "rule" | "perishable" | "shortest" | "fallback";
+};
+
+/**
+ * How many days an item keeps. The single source of truth for this: the add
+ * form's live preview and the server both call it, so they always agree.
+ *
+ * If there's no rule for this location, the location probably doesn't suit
+ * the food (raw meat in the pantry). We don't block that, but we don't guess
+ * generously either:
+ * - perishable categories expire on the purchase date (0 days);
+ * - others get the shortest shelf life the category has in any location.
+ */
+export function resolveShelfLifeDays({
+  categorySlug,
+  location,
+  rules,
+}: {
+  categorySlug: string;
+  location: Location;
+  rules: CategoryShelfLife | undefined;
+}): ShelfLifeResolution {
+  const ruleDays = rules?.[location];
+  if (ruleDays !== undefined) return { days: ruleDays, basis: "rule" };
+  if (PERISHABLE_CATEGORIES.has(categorySlug)) return { days: 0, basis: "perishable" };
+  const known = Object.values(rules ?? {}).filter((d): d is number => d !== undefined);
+  if (known.length > 0) return { days: Math.min(...known), basis: "shortest" };
+  return { days: FALLBACK_SHELF_LIFE_DAYS[location], basis: "fallback" };
+}
 
 /** Parses "YYYY-MM-DD" to a UTC-midnight timestamp. Throws on invalid dates like 2025-02-30. */
 function toUtcMs(date: CalendarDate): number {
@@ -55,6 +112,25 @@ export function isCalendarDate(value: string): boolean {
 /** date + days, handling month/year ends and leap years. */
 export function addDays(date: CalendarDate, days: number): CalendarDate {
   return fromUtcMs(toUtcMs(date) + days * MS_PER_DAY);
+}
+
+/** Whole days from `from` to `to`: negative if `to` is earlier. */
+export function daysBetween(from: CalendarDate, to: CalendarDate): number {
+  return Math.round((toUtcMs(to) - toUtcMs(from)) / MS_PER_DAY);
+}
+
+/**
+ * Formats a calendar date for display without shifting it into another day:
+ * the date is treated as UTC midnight and formatted in UTC.
+ */
+export function formatCalendarDate(
+  date: CalendarDate,
+  options: Intl.DateTimeFormatOptions,
+  locale?: string,
+): string {
+  return new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }).format(
+    new Date(toUtcMs(date)),
+  );
 }
 
 /** The earlier of two dates. */
