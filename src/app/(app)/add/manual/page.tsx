@@ -3,10 +3,9 @@ import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 import { Suspense } from "react";
 
+import { ItemForm } from "@/components/item-form";
 import { getHouseholdMembers, requireActiveHousehold } from "@/lib/household";
 import { getCategories, getShelfLifeTable } from "@/lib/inventory";
-
-import { ManualAddForm } from "./manual-add-form";
 
 export const metadata: Metadata = { title: "Add manually · FoodSense" };
 
@@ -41,7 +40,8 @@ async function ManualAddLoader() {
   ]);
 
   return (
-    <ManualAddForm
+    <ItemForm
+      mode="add"
       householdId={household.id}
       categories={categories}
       shelfLife={shelfLife}

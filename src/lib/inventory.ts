@@ -8,6 +8,7 @@ import {
   inventoryItems,
   profiles,
   shelfLifeRules,
+  type ExpirySource,
   type ItemUnit,
   type StorageLocation,
 } from "@/db/schema";
@@ -55,11 +56,16 @@ export async function getShelfLifeTable(): Promise<ShelfLifeTable> {
 
 export type InventoryListItem = {
   id: string;
+  /** Sent back with every action, for the version check. */
+  version: number;
   name: string;
   quantity: number;
   unit: ItemUnit;
   location: StorageLocation;
+  purchaseDate: string;
   expiryDate: string;
+  expirySource: ExpirySource;
+  categorySlug: string;
   categoryName: string;
   ownerName: string | null;
 };
@@ -69,11 +75,15 @@ export async function getActiveItems(householdId: string): Promise<InventoryList
   const rows = await db
     .select({
       id: inventoryItems.id,
+      version: inventoryItems.version,
       name: inventoryItems.name,
       quantity: inventoryItems.quantity,
       unit: inventoryItems.unit,
       location: inventoryItems.location,
+      purchaseDate: inventoryItems.purchaseDate,
       expiryDate: inventoryItems.expiryDate,
+      expirySource: inventoryItems.expirySource,
+      categorySlug: inventoryItems.categorySlug,
       categoryName: categories.name,
       ownerId: inventoryItems.ownerId,
       ownerName: profiles.displayName,

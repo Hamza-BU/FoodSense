@@ -12,9 +12,18 @@ const tabs = [
   { href: "/insights", label: "Insights", icon: ChartPie },
 ] as const;
 
+/**
+ * The tab bar with the current tab highlighted. usePathname() is request data
+ * on dynamic routes (e.g. /inventory/[id]/edit), so render this inside
+ * <Suspense fallback={<BottomNavTabs pathname={null} />}> (Cache Components).
+ */
 export function BottomNav() {
   const pathname = usePathname();
+  return <BottomNavTabs pathname={pathname} />;
+}
 
+/** The tab bar itself; with no pathname, no tab is highlighted. */
+export function BottomNavTabs({ pathname }: { pathname: string | null }) {
   return (
     <nav
       aria-label="Main"
@@ -22,7 +31,8 @@ export function BottomNav() {
     >
       <ul className="mx-auto grid h-16 max-w-md grid-cols-4">
         {tabs.map(({ href, label, icon: Icon }) => {
-          const active = pathname === href || pathname.startsWith(`${href}/`);
+          const active =
+            pathname !== null && (pathname === href || pathname.startsWith(`${href}/`));
           return (
             <li key={href}>
               <Link

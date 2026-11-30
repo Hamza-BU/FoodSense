@@ -65,11 +65,13 @@ npm test        # run unit tests once (Vitest)
 - `src/lib/expiry.ts`: pure expiry/date functions (usable anywhere). `src/lib/expiry-server.ts`: `getShelfLifeDays()` (server-only, reads the db).
 - `src/lib/expiry-status.ts`: days-until-expiry, list grouping and badge labels (pure, takes `today`).
 - `src/hooks/use-today.ts`: `useToday()`, the device's local date in client components (null until hydrated).
-- `src/lib/inventory.ts`: inventory data access (server-only). `src/lib/inventory-actions.ts`: inventory server actions.
+- `src/lib/inventory.ts`: inventory data access (server-only). `src/lib/inventory-actions.ts`: add + edit item server actions.
+- `src/lib/item-actions.ts`: actions on an existing item (used, used some, wasted, move, delete, undo). `src/lib/item-access.ts` (server-only): `getItemForUser()` and the version-checked `updateItemVersioned()` / `deleteItemVersioned()`. `src/lib/item-math.ts`: pure quantity/price/undo maths.
+- `src/components/item-form.tsx`: the item form, shared by add (`/add/manual`) and edit (`/inventory/[id]/edit`); also exports `LocationPicker`.
 - `src/db/constants.ts`: dependency-free values (`ITEM_UNITS`) that client components can import. Client code must not import values from `@/db/schema` (it pulls in Drizzle); `import type` is fine.
 - `src/components/storage-locations.ts`: fridge/freezer/pantry labels and icons.
 - `src/app/(app)/add/`: the add hub (`page.tsx`) and `manual/` (manual add form).
-- `src/app/(app)/inventory/`: the inventory list (`inventory-list.tsx` is the client list).
+- `src/app/(app)/inventory/`: the inventory list (`inventory-list.tsx` is the client list, `item-sheet.tsx` the item details + actions sheet) and `[id]/edit/`.
 - `src/db/seed.ts`: seeds categories and shelf-life rules (`npm run db:seed`).
 - Unit tests live next to the code as `*.test.ts` (Vitest; config in `vitest.config.mts`).
 
@@ -178,11 +180,34 @@ Tables (`src/db/schema/inventory.ts`):
 ## Adding items and the inventory list
 
 - `/add` is a hub: "Add manually" links to `/add/manual`. "Scan barcode" and "Scan receipt" are disabled "Coming soon" cards.
-- `/add/manual`: a server component loads the categories, the shelf-life table and the household members, and passes them to the client form `manual-add-form.tsx`. Choosing a category sets the location to its `default_location` unless the user already picked a location. The form previews the predicted expiry live from the passed-in rules (or the "printed date" toggle's date).
+- `/add/manual`: a server component loads the categories, the shelf-life table and the household members, and passes them to the client `ItemForm` (`mode="add"`). Choosing a category sets the location to its `default_location` unless the user already picked a location. The form previews the predicted expiry live from the passed-in rules (or the "printed date" toggle's date).
 - `addInventoryItem` (`src/lib/inventory-actions.ts`): `requireUser()`, zod validation, `requireActiveHousehold()` (rejects the submit if the form's household isn't the active one any more), checks the category exists and the owner is a household member, recomputes the expiry, then inserts the `inventory_items` row and an `added` `item_events` row in one transaction, and calls `revalidatePath("/inventory")`. Field errors come back per field; prices are entered in dollars and stored as cents.
 - The form submits through `onSubmit` + `startTransition`, not `action={...}`: React resets a form after a form action, which breaks controlled selects and date inputs.
 - `/inventory` ("Expiring soon"): the server loads active items for the active household, sorted by `expiry_date`. The client list groups them (Expired, Today, Tomorrow, This week = 2–7 days, Later) and picks badges (red: expired/today, amber: 1–3 days, neutral otherwise).
 - **"Today" is the device's date, not the server's.** Anything that depends on today (grouping, badges, default purchase date, the expiry preview) runs in a client component using `useToday()`, and renders a skeleton until hydration. Date logic takes `today` as a parameter so it's testable.
+
+## Item actions
+
+Tapping a row in `/inventory` opens a bottom sheet (`item-sheet.tsx`) with the item's details and actions. All actions are server actions in `src/lib/item-actions.ts` (edit is `editInventoryItem` in `inventory-actions.ts`):
+
+- **Used it all**: status → `used`, event `used`.
+- **Used some**: takes an amount (> 0, ≤ quantity). Reduces the quantity, event `partly_used`. If nothing is left, status → `used`.
+- **Wasted**: all of it, or an amount. Event `wasted` with an estimated price (`estimateWasteCents`: the item's `price_cents`, else the category's `avg_price_cents`, scaled by the share wasted). All of it → status `wasted`.
+- **Move**: new location; expiry from `expiryAfterMove()` with `getShelfLifeDays()` (recomputed on the server; the client sends its local `today`, accepted within a day of UTC). Event `moved` with `from_location` / `to_location`.
+- **Edit**: `/inventory/[id]/edit`, the item form in edit mode. Expiry follows `expiryAfterEdit()` (shared by the form preview and the server): a typed expiry date → `manual` (users can always override); otherwise a change of category, location or purchase date recomputes it, unless it's `printed`. Event `edited`.
+- **Delete is for mistakes, not waste.** It hard-deletes the item and writes no event, so it never counts as waste. Earlier events keep their snapshot (`item_id` becomes null). To log thrown-away food, use Wasted.
+- **Undo**: Used it all, Used some, Wasted and Move return an `UndoToken`; the toast's Undo button (5 seconds) calls `undoItemAction`, which restores the previous values and deletes the event. Only the user who did it, within 10 minutes, and only if the version still matches.
+
+Rules for item data:
+
+- **Every change to an existing item goes through `updateItemVersioned()` / `deleteItemVersioned()`** (`src/lib/item-access.ts`). The client sends the `version` it last saw; the update only matches `WHERE id = ? AND version = ?`, and bumps `version`. If nothing matched it throws `VersionConflictError` (rolling back the transaction), and the action returns "Someone else just changed this item. Refreshing…" with `conflict: true`; the client then refreshes. Never update `inventory_items` directly.
+- Every item action loads the item with `getItemForUser(userId, itemId)`, which checks membership of the item's **own** household. Never take a household id from the client.
+- The item change and its `item_events` row are written in one `db.transaction()`. Event `quantity` / `price_cents` are the amount the event is about (e.g. how much was wasted and its estimated value); for other events they're the item's.
+- `price_cents` on an item is the value of what's **left**: partial use/waste scales it down with the quantity (`takeAmount`). Used-up or wasted items keep their last quantity; the events record what happened.
+- After each action the server calls `revalidatePath("/inventory")`.
+- The tab bar reads `usePathname()`, which is request data on dynamic routes like `/inventory/[id]/edit`, so the layout renders it inside `<Suspense>` (fallback: `BottomNavTabs` with no tab highlighted). Read `params` inside `<Suspense>` too.
+- Don't name server actions `use…`: the hooks lint rule treats them as hooks.
+- The edit page keys `ItemForm` by `version` (so a conflict reloads fresh values). A successful save also bumps the version and remounts the form, so react to an edit's result inside the `useActionState` action itself (toast + `router.push("/inventory")`), never in a `useEffect` on the state.
 
 ## Next.js version note
 

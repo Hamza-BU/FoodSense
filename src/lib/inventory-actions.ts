@@ -13,18 +13,33 @@ import {
   storageLocation,
 } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
-import { addDays, isCalendarDate, predictExpiryDate, today } from "@/lib/expiry";
+import {
+  addDays,
+  expiryAfterEdit,
+  isCalendarDate,
+  predictExpiryDate,
+  today,
+} from "@/lib/expiry";
 import { getShelfLifeDays } from "@/lib/expiry-server";
 import { getMembership, requireActiveHousehold } from "@/lib/household";
+import {
+  getItemForUser,
+  updateItemVersioned,
+  VERSION_CONFLICT_MESSAGE,
+  VersionConflictError,
+} from "@/lib/item-access";
+import { eventSnapshot } from "@/lib/item-math";
 
-// Inventory server actions. Like the household actions, each one:
+// Add and edit (the item form). Like the household actions, each one:
 //  1. gets the user from the verified session (requireUser),
 //  2. validates input with zod,
 //  3. works only in a household whose membership was checked on the server.
 // Expiry dates are always recomputed here from the shelf-life rules; the
 // client's predicted date is only a preview and is never sent or trusted.
+// The only expiry dates taken from the client are ones the user typed
+// (a printed date, or a manual override when editing).
 
-export type AddItemField =
+export type ItemFormField =
   | "name"
   | "categorySlug"
   | "quantity"
@@ -32,15 +47,18 @@ export type AddItemField =
   | "location"
   | "purchaseDate"
   | "printedDate"
+  | "expiryDate"
   | "ownerId"
   | "price";
 
-export type AddItemState =
+export type ItemFormState =
   | { status: "idle" }
   | {
       status: "error";
       formError?: string;
-      fieldErrors: Partial<Record<AddItemField, string>>;
+      fieldErrors: Partial<Record<ItemFormField, string>>;
+      /** The item changed or vanished on the server: the client should refresh. */
+      conflict?: boolean;
     }
   | { status: "success"; itemId: string; itemName: string };
 
@@ -56,60 +74,102 @@ function dollarsToCents(value: string): number {
 const calendarDate = (message: string) =>
   z.string().trim().refine(isCalendarDate, { error: message });
 
+// Fields shared by the add and edit forms.
+const itemFields = {
+  name: z
+    .string()
+    .trim()
+    .min(1, { error: "Enter a name." })
+    .max(100, { error: "Keep the name under 100 characters." }),
+  categorySlug: z.string().trim().min(1, { error: "Choose a category." }),
+  quantity: z
+    .string()
+    .trim()
+    .regex(QUANTITY_RE, { error: "Enter a quantity like 1, 2.5 or 500." })
+    .transform(Number)
+    .refine((n) => n > 0, { error: "Quantity must be more than 0." }),
+  unit: z.enum(ITEM_UNITS, { error: "Choose a unit." }),
+  location: z.enum(storageLocation.enumValues, { error: "Choose where it's stored." }),
+  purchaseDate: calendarDate("Enter the purchase date."),
+  ownerId: z.union([z.literal(""), z.uuid({ error: "Invalid owner." })]),
+  price: z
+    .string()
+    .trim()
+    .transform((v) => v.replace(/^\$\s*/, ""))
+    .refine((v) => v === "" || PRICE_RE.test(v), { error: "Enter a price like 3.49." })
+    .transform((v) => (v === "" ? null : dollarsToCents(v))),
+};
+
+/** Adds an issue if `date` is set but invalid or before the purchase date. */
+function checkExpiryInput(
+  ctx: z.RefinementCtx,
+  field: "printedDate" | "expiryDate",
+  date: string,
+  purchaseDate: string,
+  missingMessage: string,
+) {
+  if (!isCalendarDate(date)) {
+    ctx.addIssue({ code: "custom", path: [field], message: missingMessage });
+  } else if (date < purchaseDate) {
+    ctx.addIssue({
+      code: "custom",
+      path: [field],
+      message: "The expiry date can't be before the purchase date.",
+    });
+  }
+}
+
+function checkPurchaseDate(ctx: z.RefinementCtx, purchaseDate: string) {
+  // The server doesn't know the user's timezone, so allow one day ahead of
+  // UTC (the furthest-ahead timezones are UTC+14).
+  if (purchaseDate > addDays(today("UTC"), 1)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["purchaseDate"],
+      message: "The purchase date can't be in the future.",
+    });
+  }
+}
+
 const addItemSchema = z
   .object({
     householdId: z.uuid({ error: "Invalid household." }),
-    name: z
-      .string()
-      .trim()
-      .min(1, { error: "Enter a name." })
-      .max(100, { error: "Keep the name under 100 characters." }),
-    categorySlug: z.string().trim().min(1, { error: "Choose a category." }),
-    quantity: z
-      .string()
-      .trim()
-      .regex(QUANTITY_RE, { error: "Enter a quantity like 1, 2.5 or 500." })
-      .transform(Number)
-      .refine((n) => n > 0, { error: "Quantity must be more than 0." }),
-    unit: z.enum(ITEM_UNITS, { error: "Choose a unit." }),
-    location: z.enum(storageLocation.enumValues, { error: "Choose where it's stored." }),
-    purchaseDate: calendarDate("Enter the purchase date."),
+    ...itemFields,
     usePrinted: z.enum(["true", "false"]).transform((v) => v === "true"),
     printedDate: z.string().trim(),
-    ownerId: z.union([z.literal(""), z.uuid({ error: "Invalid owner." })]),
-    price: z
-      .string()
-      .trim()
-      .transform((v) => v.replace(/^\$\s*/, ""))
-      .refine((v) => v === "" || PRICE_RE.test(v), {
-        error: "Enter a price like 3.49.",
-      })
-      .transform((v) => (v === "" ? null : dollarsToCents(v))),
   })
   .superRefine((data, ctx) => {
-    // The server doesn't know the user's timezone, so allow one day ahead of
-    // UTC (the furthest-ahead timezones are UTC+14).
-    if (data.purchaseDate > addDays(today("UTC"), 1)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["purchaseDate"],
-        message: "The purchase date can't be in the future.",
-      });
-    }
+    checkPurchaseDate(ctx, data.purchaseDate);
     if (data.usePrinted) {
-      if (!isCalendarDate(data.printedDate)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["printedDate"],
-          message: "Enter the date printed on the pack.",
-        });
-      } else if (data.printedDate < data.purchaseDate) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["printedDate"],
-          message: "The printed date can't be before the purchase date.",
-        });
-      }
+      checkExpiryInput(
+        ctx,
+        "printedDate",
+        data.printedDate,
+        data.purchaseDate,
+        "Enter the date printed on the pack.",
+      );
+    }
+  });
+
+const editItemSchema = z
+  .object({
+    itemId: z.uuid({ error: "Invalid item." }),
+    version: z.coerce.number<string>().int().positive(),
+    ...itemFields,
+    // "true" when the user typed an expiry date: it becomes a manual override.
+    expiryTouched: z.enum(["true", "false"]).transform((v) => v === "true"),
+    expiryDate: z.string().trim(),
+  })
+  .superRefine((data, ctx) => {
+    checkPurchaseDate(ctx, data.purchaseDate);
+    if (data.expiryTouched) {
+      checkExpiryInput(
+        ctx,
+        "expiryDate",
+        data.expiryDate,
+        data.purchaseDate,
+        "Enter an expiry date.",
+      );
     }
   });
 
@@ -121,6 +181,7 @@ const FIELDS = new Set<string>([
   "location",
   "purchaseDate",
   "printedDate",
+  "expiryDate",
   "ownerId",
   "price",
 ]);
@@ -130,46 +191,61 @@ function formString(formData: FormData, key: string) {
   return typeof value === "string" ? value : "";
 }
 
-function fieldError(
-  field: AddItemField,
-  message: string,
-): Extract<AddItemState, { status: "error" }> {
-  return { status: "error", fieldErrors: { [field]: message } };
-}
-
-export async function addInventoryItem(
-  _prev: AddItemState,
-  formData: FormData,
-): Promise<AddItemState> {
-  const user = await requireUser();
-
-  const parsed = addItemSchema.safeParse({
-    householdId: formString(formData, "householdId"),
+function itemFieldValues(formData: FormData) {
+  return {
     name: formString(formData, "name"),
     categorySlug: formString(formData, "categorySlug"),
     quantity: formString(formData, "quantity"),
     unit: formString(formData, "unit"),
     location: formString(formData, "location"),
     purchaseDate: formString(formData, "purchaseDate"),
-    usePrinted: formString(formData, "usePrinted") || "false",
-    printedDate: formString(formData, "printedDate"),
     ownerId: formString(formData, "ownerId"),
     price: formString(formData, "price"),
-  });
+  };
+}
 
-  if (!parsed.success) {
-    const fieldErrors: Partial<Record<AddItemField, string>> = {};
-    let formError: string | undefined;
-    for (const issue of parsed.error.issues) {
-      const key = String(issue.path[0] ?? "");
-      if (FIELDS.has(key)) {
-        fieldErrors[key as AddItemField] ??= issue.message;
-      } else {
-        formError ??= issue.message;
-      }
+function validationError(error: z.ZodError): ItemFormState {
+  const fieldErrors: Partial<Record<ItemFormField, string>> = {};
+  let formError: string | undefined;
+  for (const issue of error.issues) {
+    const key = String(issue.path[0] ?? "");
+    if (FIELDS.has(key)) {
+      fieldErrors[key as ItemFormField] ??= issue.message;
+    } else {
+      formError ??= issue.message;
     }
-    return { status: "error", formError, fieldErrors };
   }
+  return { status: "error", formError, fieldErrors };
+}
+
+function fieldError(field: ItemFormField, message: string): ItemFormState {
+  return { status: "error", fieldErrors: { [field]: message } };
+}
+
+async function categoryExists(slug: string): Promise<boolean> {
+  const [category] = await db
+    .select({ slug: categories.slug })
+    .from(categories)
+    .where(eq(categories.slug, slug))
+    .limit(1);
+  return Boolean(category);
+}
+
+// --------------------------------------------------------------------- add
+
+export async function addInventoryItem(
+  _prev: ItemFormState,
+  formData: FormData,
+): Promise<ItemFormState> {
+  const user = await requireUser();
+
+  const parsed = addItemSchema.safeParse({
+    householdId: formString(formData, "householdId"),
+    ...itemFieldValues(formData),
+    usePrinted: formString(formData, "usePrinted") || "false",
+    printedDate: formString(formData, "printedDate"),
+  });
+  if (!parsed.success) return validationError(parsed.error);
   const input = parsed.data;
 
   // Verifies the user is a member of the active household (redirects to
@@ -185,13 +261,9 @@ export async function addInventoryItem(
     };
   }
 
-  const [category] = await db
-    .select({ slug: categories.slug })
-    .from(categories)
-    .where(eq(categories.slug, input.categorySlug))
-    .limit(1);
-  if (!category) return fieldError("categorySlug", "Choose a category.");
-
+  if (!(await categoryExists(input.categorySlug))) {
+    return fieldError("categorySlug", "Choose a category.");
+  }
   if (input.ownerId && !(await getMembership(input.ownerId, household.id))) {
     return fieldError("ownerId", "That person isn't in this household.");
   }
@@ -223,19 +295,14 @@ export async function addInventoryItem(
           priceCents: input.price,
           createdBy: user.id,
         })
-        .returning({ id: inventoryItems.id });
+        .returning();
 
       await tx.insert(itemEvents).values({
         householdId: household.id,
         itemId: item.id,
         userId: user.id,
         type: "added",
-        itemName: input.name,
-        categorySlug: input.categorySlug,
-        quantity: input.quantity,
-        unit: input.unit,
-        location: input.location,
-        priceCents: input.price,
+        ...eventSnapshot(item),
       });
 
       return item.id;
@@ -251,4 +318,90 @@ export async function addInventoryItem(
 
   revalidatePath("/inventory");
   return { status: "success", itemId, itemName: input.name };
+}
+
+// -------------------------------------------------------------------- edit
+
+export async function editInventoryItem(
+  _prev: ItemFormState,
+  formData: FormData,
+): Promise<ItemFormState> {
+  const user = await requireUser();
+
+  const parsed = editItemSchema.safeParse({
+    itemId: formString(formData, "itemId"),
+    version: formString(formData, "version"),
+    ...itemFieldValues(formData),
+    expiryTouched: formString(formData, "expiryTouched") || "false",
+    expiryDate: formString(formData, "expiryDate"),
+  });
+  if (!parsed.success) return validationError(parsed.error);
+  const input = parsed.data;
+
+  // Membership is checked against the item's own household.
+  const item = await getItemForUser(user.id, input.itemId);
+  if (!item || item.status !== "active") {
+    return {
+      status: "error",
+      formError: "This item no longer exists or has been used up.",
+      fieldErrors: {},
+      conflict: true,
+    };
+  }
+  if (item.version !== input.version) {
+    return { status: "error", formError: VERSION_CONFLICT_MESSAGE, fieldErrors: {}, conflict: true };
+  }
+
+  if (!(await categoryExists(input.categorySlug))) {
+    return fieldError("categorySlug", "Choose a category.");
+  }
+  if (input.ownerId && !(await getMembership(input.ownerId, item.householdId))) {
+    return fieldError("ownerId", "That person isn't in this household.");
+  }
+
+  // Same rule as the form's preview (expiryAfterEdit), recomputed here.
+  const days = await getShelfLifeDays(input.categorySlug, input.location);
+  const next = expiryAfterEdit({
+    before: item,
+    after: input,
+    manualExpiryDate: input.expiryTouched ? input.expiryDate : null,
+    days,
+  });
+
+  try {
+    await db.transaction(async (tx) => {
+      const updated = await updateItemVersioned(tx, item, input.version, {
+        name: input.name,
+        categorySlug: input.categorySlug,
+        quantity: input.quantity,
+        unit: input.unit,
+        location: input.location,
+        purchaseDate: input.purchaseDate,
+        expiryDate: next.expiryDate,
+        expirySource: next.expirySource,
+        ownerId: input.ownerId || null,
+        priceCents: input.price,
+      });
+      await tx.insert(itemEvents).values({
+        householdId: item.householdId,
+        itemId: item.id,
+        userId: user.id,
+        type: "edited",
+        ...eventSnapshot(updated),
+      });
+    });
+  } catch (error) {
+    if (error instanceof VersionConflictError) {
+      return { status: "error", formError: VERSION_CONFLICT_MESSAGE, fieldErrors: {}, conflict: true };
+    }
+    console.error("editInventoryItem failed", error);
+    return {
+      status: "error",
+      formError: "Couldn't save the changes. Please try again.",
+      fieldErrors: {},
+    };
+  }
+
+  revalidatePath("/inventory");
+  return { status: "success", itemId: item.id, itemName: input.name };
 }

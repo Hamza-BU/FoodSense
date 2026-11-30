@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import { Suspense } from "react";
 
 import { requireActiveHousehold } from "@/lib/household";
-import { getActiveItems } from "@/lib/inventory";
+import { getActiveItems, getShelfLifeTable } from "@/lib/inventory";
 
 import { InventoryList, InventoryListSkeleton } from "./inventory-list";
 
@@ -35,6 +35,9 @@ export default function InventoryPage() {
 async function InventoryItems() {
   // Only items in a household the user is verified to belong to.
   const household = await requireActiveHousehold();
-  const items = await getActiveItems(household.id);
-  return <InventoryList items={items} />;
+  const [items, shelfLife] = await Promise.all([
+    getActiveItems(household.id),
+    getShelfLifeTable(),
+  ]);
+  return <InventoryList items={items} shelfLife={shelfLife} />;
 }

@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 
 import { AppHeaderContent, AppHeaderSkeleton } from "@/components/app-header";
-import { BottomNav } from "@/components/bottom-nav";
+import { BottomNav, BottomNavTabs } from "@/components/bottom-nav";
 
 export default function AppLayout({
   children,
@@ -24,7 +24,11 @@ export default function AppLayout({
         {children}
       </main>
 
-      <BottomNav />
+      {/* The active tab comes from the URL, which on dynamic routes is only
+          known at request time; until then the tabs render unhighlighted. */}
+      <Suspense fallback={<BottomNavTabs pathname={null} />}>
+        <BottomNav />
+      </Suspense>
     </div>
   );
 }

@@ -226,3 +226,51 @@ export function expiryAfterMove<S extends string>({
   if (restarted >= currentExpiryDate) return unchanged;
   return { expiryDate: restarted, expirySource: "predicted" };
 }
+
+/**
+ * The expiry after an item is edited. Shared by the edit form's preview and
+ * the server, so they always agree:
+ * - The user typed an expiry date (`manualExpiryDate`): use it, source "manual".
+ *   Users can always override the expiry.
+ * - Otherwise, if the category, location or purchase date changed, recompute
+ *   it (purchase date + `days`), unless the date came from the pack
+ *   ("printed"): a printed date stays.
+ * - Otherwise nothing changes.
+ *
+ * `days` is resolveShelfLifeDays() for the NEW category and location.
+ */
+export function expiryAfterEdit<S extends string>({
+  before,
+  after,
+  manualExpiryDate,
+  days,
+}: {
+  before: {
+    categorySlug: string;
+    location: Location;
+    purchaseDate: CalendarDate;
+    expiryDate: CalendarDate;
+    expirySource: S;
+  };
+  after: { categorySlug: string; location: Location; purchaseDate: CalendarDate };
+  manualExpiryDate: CalendarDate | null;
+  days: number;
+}): {
+  expiryDate: CalendarDate;
+  expirySource: S | "predicted" | "manual";
+  reason: "manual" | "recomputed" | "unchanged";
+} {
+  if (manualExpiryDate) {
+    toUtcMs(manualExpiryDate);
+    return { expiryDate: manualExpiryDate, expirySource: "manual", reason: "manual" };
+  }
+  const changed =
+    before.categorySlug !== after.categorySlug ||
+    before.location !== after.location ||
+    before.purchaseDate !== after.purchaseDate;
+  if (changed && before.expirySource !== "printed") {
+    const { expiryDate } = predictExpiryDate({ purchaseDate: after.purchaseDate, days });
+    return { expiryDate, expirySource: "predicted", reason: "recomputed" };
+  }
+  return { expiryDate: before.expiryDate, expirySource: before.expirySource, reason: "unchanged" };
+}

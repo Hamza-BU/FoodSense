@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   addDays,
+  expiryAfterEdit,
   expiryAfterMove,
   isCalendarDate,
   minDate,
@@ -352,5 +353,84 @@ describe("resolveShelfLifeDays", () => {
     expect(
       predictExpiryDate({ purchaseDate: "2026-11-30", days, printedDate: "2026-12-04" }),
     ).toEqual({ expiryDate: "2026-12-04", expirySource: "printed" });
+  });
+});
+
+describe("expiryAfterEdit", () => {
+  const before = {
+    categorySlug: "dairy",
+    location: "fridge" as const,
+    purchaseDate: "2026-11-30",
+    expiryDate: "2026-12-07",
+    expirySource: "predicted" as const,
+  };
+  const same = { categorySlug: "dairy", location: "fridge" as const, purchaseDate: "2026-11-30" };
+
+  it("keeps the expiry when nothing relevant changed", () => {
+    expect(expiryAfterEdit({ before, after: same, manualExpiryDate: null, days: 7 })).toEqual({
+      expiryDate: "2026-12-07",
+      expirySource: "predicted",
+      reason: "unchanged",
+    });
+  });
+
+  it("recomputes from the purchase date when category, location or purchase date change", () => {
+    expect(
+      expiryAfterEdit({
+        before,
+        after: { ...same, categorySlug: "cheese" },
+        manualExpiryDate: null,
+        days: 14,
+      }),
+    ).toEqual({ expiryDate: "2026-12-14", expirySource: "predicted", reason: "recomputed" });
+    expect(
+      expiryAfterEdit({
+        before,
+        after: { ...same, purchaseDate: "2026-11-28" },
+        manualExpiryDate: null,
+        days: 7,
+      }).expiryDate,
+    ).toBe("2026-12-05");
+    expect(
+      expiryAfterEdit({
+        before,
+        after: { ...same, location: "freezer" },
+        manualExpiryDate: null,
+        days: 90,
+      }).expiryDate,
+    ).toBe("2027-02-28");
+  });
+
+  it("recomputes a manual date too when the details change", () => {
+    expect(
+      expiryAfterEdit({
+        before: { ...before, expirySource: "manual" },
+        after: { ...same, categorySlug: "cheese" },
+        manualExpiryDate: null,
+        days: 14,
+      }).expirySource,
+    ).toBe("predicted");
+  });
+
+  it("never recomputes a printed date", () => {
+    expect(
+      expiryAfterEdit({
+        before: { ...before, expirySource: "printed" },
+        after: { ...same, categorySlug: "cheese", location: "freezer" },
+        manualExpiryDate: null,
+        days: 120,
+      }),
+    ).toEqual({ expiryDate: "2026-12-07", expirySource: "printed", reason: "unchanged" });
+  });
+
+  it("lets a typed date override everything, even a printed one", () => {
+    expect(
+      expiryAfterEdit({
+        before: { ...before, expirySource: "printed" },
+        after: { ...same, categorySlug: "cheese" },
+        manualExpiryDate: "2027-01-10",
+        days: 14,
+      }),
+    ).toEqual({ expiryDate: "2027-01-10", expirySource: "manual", reason: "manual" });
   });
 });

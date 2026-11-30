@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { CheckCircle2, TriangleAlert } from "lucide-react";
 import { startTransition, useActionState, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -14,9 +15,10 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ITEM_UNITS, type ItemUnit } from "@/db/constants";
-import type { StorageLocation } from "@/db/schema";
+import type { ExpirySource, StorageLocation } from "@/db/schema";
 import { useToday } from "@/hooks/use-today";
 import {
+  expiryAfterEdit,
   formatCalendarDate,
   isCalendarDate,
   predictExpiryDate,
@@ -26,8 +28,16 @@ import {
 } from "@/lib/expiry";
 import { daysUntilExpiry, relativeDays } from "@/lib/expiry-status";
 import type { CategoryOption, ShelfLifeTable } from "@/lib/inventory";
-import { addInventoryItem, type AddItemState } from "@/lib/inventory-actions";
+import {
+  addInventoryItem,
+  editInventoryItem,
+  type ItemFormState,
+} from "@/lib/inventory-actions";
 import { cn } from "@/lib/utils";
+
+// The item form, used to add an item (/add/manual) and to edit one
+// (/inventory/[id]/edit). Expiry previews here use the same pure functions as
+// the server, but they're only previews: the server recomputes the expiry.
 
 const UNIT_LABELS: Record<ItemUnit, string> = {
   item: "item(s)",
@@ -41,41 +51,103 @@ const UNIT_LABELS: Record<ItemUnit, string> = {
   bunch: "bunch(es)",
 };
 
-const INITIAL_STATE: AddItemState = { status: "idle" };
+const SOURCE_LABELS: Record<ExpirySource, string> = {
+  predicted: "Predicted",
+  printed: "From the pack",
+  manual: "Set by hand",
+};
 
-export function ManualAddForm({
-  householdId,
-  categories,
-  shelfLife,
-  members,
-}: {
-  householdId: string;
+const INITIAL_STATE: ItemFormState = { status: "idle" };
+
+/** The item being edited, as loaded on the server. */
+export type EditableItem = {
+  id: string;
+  version: number;
+  name: string;
+  categorySlug: string;
+  quantity: number;
+  unit: ItemUnit;
+  location: StorageLocation;
+  purchaseDate: CalendarDate;
+  expiryDate: CalendarDate;
+  expirySource: ExpirySource;
+  ownerId: string | null;
+  priceCents: number | null;
+};
+
+type Props = {
   categories: CategoryOption[];
   shelfLife: ShelfLifeTable;
   members: { id: string; name: string }[];
-}) {
-  const [state, formAction, pending] = useActionState(addInventoryItem, INITIAL_STATE);
+} & ({ mode: "add"; householdId: string } | { mode: "edit"; item: EditableItem });
+
+function centsToDollars(cents: number | null): string {
+  return cents === null ? "" : (cents / 100).toFixed(2);
+}
+
+function formatExpiry(date: CalendarDate, today: CalendarDate) {
+  return formatCalendarDate(date, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    ...(date.slice(0, 4) !== today.slice(0, 4) ? { year: "numeric" } : {}),
+  });
+}
+
+export function ItemForm(props: Props) {
+  const { mode, categories, shelfLife, members } = props;
+  const item = mode === "edit" ? props.item : null;
+  const router = useRouter();
+  const [state, formAction, pending] = useActionState(
+    async (prev: ItemFormState, formData: FormData): Promise<ItemFormState> => {
+      if (mode === "add") return addInventoryItem(prev, formData);
+
+      const result = await editInventoryItem(prev, formData);
+      // Handled here, not in an effect: a successful save bumps the item's
+      // version, and the edit page keys this form by version, so the server's
+      // refresh remounts the form before an effect would ever see "success".
+      if (result.status === "success") {
+        toast.success(`Saved ${result.itemName}`);
+        router.push("/inventory");
+      } else if (result.status === "error" && result.conflict) {
+        // The item changed on the server: reload it (the form remounts with
+        // the fresh version).
+        router.refresh();
+      }
+      return result;
+    },
+    INITIAL_STATE,
+  );
   const today = useToday();
 
-  const [name, setName] = useState("");
-  const [categorySlug, setCategorySlug] = useState("");
-  const [quantity, setQuantity] = useState("1");
-  const [unit, setUnit] = useState<ItemUnit>("item");
-  const [location, setLocation] = useState<StorageLocation>("fridge");
-  // Once the user picks a location, choosing a category no longer changes it.
-  const [locationChosen, setLocationChosen] = useState(false);
+  const [name, setName] = useState(item?.name ?? "");
+  const [categorySlug, setCategorySlug] = useState(item?.categorySlug ?? "");
+  const [quantity, setQuantity] = useState(item ? String(item.quantity) : "1");
+  const [unit, setUnit] = useState<ItemUnit>(item?.unit ?? "item");
+  const [location, setLocation] = useState<StorageLocation>(item?.location ?? "fridge");
+  // Once a location is picked (or when editing), choosing a category no
+  // longer changes it.
+  const [locationChosen, setLocationChosen] = useState(mode === "edit");
   // null = today on this device (only known after hydration).
-  const [purchaseDate, setPurchaseDate] = useState<CalendarDate | null>(null);
+  const [purchaseDate, setPurchaseDate] = useState<CalendarDate | null>(
+    item?.purchaseDate ?? null,
+  );
+  // Add mode: optional printed date.
   const [usePrinted, setUsePrinted] = useState(false);
   const [printedDate, setPrintedDate] = useState("");
-  const [ownerId, setOwnerId] = useState("");
-  const [price, setPrice] = useState("");
-  // The success panel shows for the latest added item until dismissed.
+  // Edit mode: a typed expiry date becomes a manual override.
+  const [expiryInput, setExpiryInput] = useState(item?.expiryDate ?? "");
+  const [expiryTouched, setExpiryTouched] = useState(false);
+  const [ownerId, setOwnerId] = useState(item?.ownerId ?? "");
+  const [price, setPrice] = useState(centsToDollars(item?.priceCents ?? null));
+  // Add mode: the success panel shows for the latest added item until dismissed.
   const [dismissedItemId, setDismissedItemId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (state.status === "success") toast.success(`Added ${state.itemName}`);
-  }, [state]);
+    if (mode === "add" && state.status === "success") {
+      toast.success(`Added ${state.itemName}`);
+    }
+  }, [state, mode]);
 
   const errors = state.status === "error" ? state.fieldErrors : {};
   const effectivePurchaseDate = purchaseDate ?? today;
@@ -89,7 +161,7 @@ export function ManualAddForm({
       })
     : null;
 
-  if (state.status === "success" && state.itemId !== dismissedItemId) {
+  if (mode === "add" && state.status === "success" && state.itemId !== dismissedItemId) {
     const addAnother = () => {
       setDismissedItemId(state.itemId);
       setName("");
@@ -127,6 +199,11 @@ export function ManualAddForm({
     );
   }
 
+  // In edit mode, a printed or typed date means the location warning
+  // shouldn't promise a short predicted expiry.
+  const expiryFromUser =
+    mode === "add" ? usePrinted : expiryTouched || item?.expirySource === "printed";
+
   return (
     <form
       className="space-y-5"
@@ -140,9 +217,19 @@ export function ManualAddForm({
         startTransition(() => formAction(formData));
       }}
     >
-      <input type="hidden" name="householdId" value={householdId} />
+      {mode === "add" ? (
+        <>
+          <input type="hidden" name="householdId" value={props.householdId} />
+          <input type="hidden" name="usePrinted" value={String(usePrinted)} />
+        </>
+      ) : (
+        <>
+          <input type="hidden" name="itemId" value={props.item.id} />
+          <input type="hidden" name="version" value={props.item.version} />
+          <input type="hidden" name="expiryTouched" value={String(expiryTouched)} />
+        </>
+      )}
       <input type="hidden" name="location" value={location} />
-      <input type="hidden" name="usePrinted" value={String(usePrinted)} />
 
       {state.status === "error" && state.formError && (
         <FormMessage error={state.formError} />
@@ -221,36 +308,20 @@ export function ManualAddForm({
 
       <div className="space-y-2">
         <Label id="location-label">Location</Label>
-        <ToggleGroup
-          aria-labelledby="location-label"
-          className="grid w-full grid-cols-3 gap-2"
-          value={[location]}
-          onValueChange={(value: string[]) => {
-            // Ignore taps that would deselect the current location.
-            const next = value[0] as StorageLocation | undefined;
-            if (!next) return;
+        <LocationPicker
+          labelledBy="location-label"
+          value={location}
+          onChange={(next) => {
             setLocation(next);
             setLocationChosen(true);
           }}
-        >
-          {STORAGE_LOCATIONS.map(({ value, label, icon: Icon }) => (
-            <ToggleGroupItem
-              key={value}
-              value={value}
-              variant="outline"
-              className="h-16 flex-col gap-1 text-sm aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary/90 aria-pressed:hover:text-primary-foreground"
-            >
-              <Icon className="size-5" aria-hidden="true" />
-              {label}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+        />
         {category && shelfLifeDays && (
           <LocationWarning
             category={category}
             location={location}
             shelfLifeDays={shelfLifeDays}
-            usePrinted={usePrinted}
+            expiryFromUser={expiryFromUser}
             onMove={() => {
               setLocation(category.defaultLocation);
               setLocationChosen(true);
@@ -274,31 +345,57 @@ export function ManualAddForm({
       </FormField>
 
       <div className="space-y-3 rounded-xl border bg-muted/40 p-4">
-        <ExpiryPreview
-          today={today}
-          purchaseDate={effectivePurchaseDate}
-          category={category}
-          location={location}
-          shelfLifeDays={shelfLifeDays}
-          printedDate={usePrinted ? printedDate : null}
-        />
-        <label className="flex min-h-11 items-center justify-between gap-3 text-sm font-medium">
-          Use printed date instead
-          <Switch checked={usePrinted} onCheckedChange={(checked) => setUsePrinted(checked)} />
-        </label>
-        {usePrinted && (
-          <FormField id="printedDate" label="Date on the pack" error={errors.printedDate}>
-            <Input
-              id="printedDate"
-              name="printedDate"
-              type="date"
-              className="h-11 bg-background text-base"
-              min={effectivePurchaseDate ?? undefined}
-              value={printedDate}
-              onChange={(e) => setPrintedDate(e.target.value)}
-              {...errorProps(errors.printedDate, "printedDate")}
+        {mode === "add" ? (
+          <>
+            <ExpiryPreview
+              today={today}
+              purchaseDate={effectivePurchaseDate}
+              category={category}
+              location={location}
+              shelfLifeDays={shelfLifeDays}
+              printedDate={usePrinted ? printedDate : null}
             />
-          </FormField>
+            <label className="flex min-h-11 items-center justify-between gap-3 text-sm font-medium">
+              Use printed date instead
+              <Switch checked={usePrinted} onCheckedChange={(checked) => setUsePrinted(checked)} />
+            </label>
+            {usePrinted && (
+              <FormField id="printedDate" label="Date on the pack" error={errors.printedDate}>
+                <Input
+                  id="printedDate"
+                  name="printedDate"
+                  type="date"
+                  className="h-11 bg-background text-base"
+                  min={effectivePurchaseDate ?? undefined}
+                  value={printedDate}
+                  onChange={(e) => setPrintedDate(e.target.value)}
+                  {...errorProps(errors.printedDate, "printedDate")}
+                />
+              </FormField>
+            )}
+          </>
+        ) : (
+          <EditExpiry
+            item={props.item}
+            today={today}
+            after={{
+              categorySlug,
+              location,
+              purchaseDate: effectivePurchaseDate ?? props.item.purchaseDate,
+            }}
+            days={shelfLifeDays?.days ?? 0}
+            expiryInput={expiryInput}
+            expiryTouched={expiryTouched}
+            error={errors.expiryDate}
+            onExpiryChange={(value) => {
+              setExpiryInput(value);
+              setExpiryTouched(true);
+            }}
+            onReset={() => {
+              setExpiryTouched(false);
+              setExpiryInput(props.item.expiryDate);
+            }}
+          />
         )}
       </div>
 
@@ -343,8 +440,64 @@ export function ManualAddForm({
         </div>
       </FormField>
 
-      <SubmitButton pending={pending} label="Add item" pendingLabel="Adding…" />
+      {mode === "add" ? (
+        <SubmitButton pending={pending} label="Add item" pendingLabel="Adding…" />
+      ) : (
+        <div className="flex flex-col gap-3">
+          <SubmitButton pending={pending} label="Save changes" pendingLabel="Saving…" />
+          <Button
+            size="lg"
+            variant="ghost"
+            className="h-11 text-base"
+            nativeButton={false}
+            render={<Link href="/inventory" />}
+          >
+            Cancel
+          </Button>
+        </div>
+      )}
     </form>
+  );
+}
+
+/** Big fridge / freezer / pantry segmented control. */
+export function LocationPicker({
+  value,
+  onChange,
+  labelledBy,
+  disabledValue,
+}: {
+  value: StorageLocation | null;
+  onChange: (location: StorageLocation) => void;
+  labelledBy?: string;
+  /** A location that can't be picked (e.g. where the item already is). */
+  disabledValue?: StorageLocation;
+}) {
+  return (
+    <ToggleGroup
+      aria-labelledby={labelledBy}
+      className="grid w-full grid-cols-3 gap-2"
+      value={value ? [value] : []}
+      onValueChange={(next: string[]) => {
+        // Ignore taps that would deselect the current location.
+        const picked = next[0] as StorageLocation | undefined;
+        if (picked) onChange(picked);
+      }}
+    >
+      {STORAGE_LOCATIONS.map(({ value: v, label, icon: Icon }) => (
+        <ToggleGroupItem
+          key={v}
+          value={v}
+          variant="outline"
+          disabled={v === disabledValue}
+          className="h-16 flex-col gap-1 text-sm aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary/90 aria-pressed:hover:text-primary-foreground"
+        >
+          <Icon className="size-5" aria-hidden="true" />
+          {label}
+          {v === disabledValue && <span className="sr-only">(current)</span>}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
   );
 }
 
@@ -391,13 +544,14 @@ function LocationWarning({
   category,
   location,
   shelfLifeDays,
-  usePrinted,
+  expiryFromUser,
   onMove,
 }: {
   category: CategoryOption;
   location: StorageLocation;
   shelfLifeDays: ShelfLifeResolution;
-  usePrinted: boolean;
+  /** The expiry is a printed or typed date, so the prediction doesn't apply. */
+  expiryFromUser: boolean;
   onMove: () => void;
 }) {
   const { basis, days } = shelfLifeDays;
@@ -408,8 +562,7 @@ function LocationWarning({
     basis === "perishable"
       ? `${category.name} shouldn't be kept in ${where}.`
       : `${category.name} isn't usually kept in ${where}.`;
-  // A printed date wins over the prediction, so only the location hint applies.
-  if (!usePrinted) {
+  if (!expiryFromUser) {
     message +=
       basis === "perishable"
         ? " We'll set a short expiry to be safe: use it today."
@@ -441,10 +594,7 @@ function LocationWarning({
   );
 }
 
-/**
- * Live preview of the expiry date. Only a preview: the server recomputes the
- * date from the same rules when the item is saved.
- */
+/** Add mode: live preview of the predicted (or printed) expiry date. */
 function ExpiryPreview({
   today,
   purchaseDate,
@@ -479,17 +629,11 @@ function ExpiryPreview({
       });
       const daysLeft = daysUntilExpiry(expiryDate, today);
       expired = daysLeft < 0;
-      const when = formatCalendarDate(expiryDate, {
-        weekday: "short",
-        day: "numeric",
-        month: "short",
-        ...(expiryDate.slice(0, 4) !== today.slice(0, 4) ? { year: "numeric" } : {}),
-      });
       const verb = expired ? "expired" : "expires";
       line = (
         <>
           {expirySource === "predicted" ? `Predicted: ${verb}` : verb[0].toUpperCase() + verb.slice(1)}{" "}
-          <strong>{when}</strong> · {relativeDays(daysLeft)}
+          <strong>{formatExpiry(expiryDate, today)}</strong> · {relativeDays(daysLeft)}
         </>
       );
       // (No basis line for "perishable"/"shortest": LocationWarning explains those.)
@@ -507,10 +651,87 @@ function ExpiryPreview({
 
   return (
     <div aria-live="polite">
-      <p className={cn("text-sm", expired && "text-destructive")}>
-        {line}
-      </p>
+      <p className={cn("text-sm", expired && "text-destructive")}>{line}</p>
       {basis && <p className="mt-1 text-xs text-muted-foreground">{basis}</p>}
+    </div>
+  );
+}
+
+/**
+ * Edit mode: the expiry date, editable. Typing a date makes it a manual
+ * override; otherwise it follows expiryAfterEdit() (recomputed when the
+ * category, location or purchase date change, unless it's a printed date).
+ */
+function EditExpiry({
+  item,
+  today,
+  after,
+  days,
+  expiryInput,
+  expiryTouched,
+  error,
+  onExpiryChange,
+  onReset,
+}: {
+  item: EditableItem;
+  today: CalendarDate | null;
+  after: { categorySlug: string; location: StorageLocation; purchaseDate: CalendarDate };
+  days: number;
+  expiryInput: string;
+  expiryTouched: boolean;
+  error?: string;
+  onExpiryChange: (value: string) => void;
+  onReset: () => void;
+}) {
+  const manual = expiryTouched && isCalendarDate(expiryInput) ? expiryInput : null;
+  const next = isCalendarDate(after.purchaseDate)
+    ? expiryAfterEdit({ before: item, after, manualExpiryDate: manual, days })
+    : null;
+  const shown = expiryTouched ? expiryInput : (next?.expiryDate ?? item.expiryDate);
+
+  let caption: string | null = null;
+  if (next && today) {
+    const when = `${relativeDays(daysUntilExpiry(next.expiryDate, today))}`;
+    caption =
+      next.reason === "manual"
+        ? `Set by hand · ${when}`
+        : next.reason === "recomputed"
+          ? `Predicted again from your changes · ${when}`
+          : `${SOURCE_LABELS[item.expirySource]} · ${when}`;
+  }
+
+  return (
+    <div className="space-y-2">
+      <Label htmlFor="expiryDate">Expiry date</Label>
+      <Input
+        id="expiryDate"
+        name="expiryDate"
+        type="date"
+        className="h-11 bg-background text-base"
+        value={shown}
+        onChange={(e) => onExpiryChange(e.target.value)}
+        {...errorProps(error, "expiryDate")}
+      />
+      {error && (
+        <p id="expiryDate-error" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground" aria-live="polite">
+          {caption}
+        </p>
+        {expiryTouched && (
+          <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={onReset}>
+            Undo date change
+          </Button>
+        )}
+      </div>
+      {!expiryTouched && (
+        <p className="text-xs text-muted-foreground">
+          Change the date to set it by hand.
+        </p>
+      )}
     </div>
   );
 }

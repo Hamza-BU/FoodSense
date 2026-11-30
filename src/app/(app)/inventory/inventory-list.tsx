@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { Refrigerator } from "lucide-react";
+import { ChevronRight, Refrigerator } from "lucide-react";
+import { useState } from "react";
 
 import { LOCATION_META } from "@/components/storage-locations";
 import { Button } from "@/components/ui/button";
-import type { ItemUnit } from "@/db/constants";
 import { useToday } from "@/hooks/use-today";
 import {
   daysUntilExpiry,
@@ -14,8 +14,11 @@ import {
   groupByExpiry,
   type ExpiryTone,
 } from "@/lib/expiry-status";
-import type { InventoryListItem } from "@/lib/inventory";
+import type { InventoryListItem, ShelfLifeTable } from "@/lib/inventory";
 import { cn } from "@/lib/utils";
+
+import { formatQuantity } from "./format";
+import { ItemSheet } from "./item-sheet";
 
 // Grouping and badges depend on "today", so they're worked out here in the
 // browser with the device's local date, not on the server (which runs in UTC).
@@ -26,21 +29,17 @@ const TONE_CLASSES: Record<ExpiryTone, string> = {
   neutral: "bg-muted text-muted-foreground",
 };
 
-const PLURAL_UNITS: Partial<Record<ItemUnit, [string, string]>> = {
-  item: ["item", "items"],
-  pack: ["pack", "packs"],
-  bunch: ["bunch", "bunches"],
-};
-
-function formatQuantity(quantity: number, unit: ItemUnit): string {
-  const amount = quantity.toLocaleString(undefined, { maximumFractionDigits: 3 });
-  const forms = PLURAL_UNITS[unit];
-  if (!forms) return `${amount} ${unit}`;
-  return `${amount} ${quantity === 1 ? forms[0] : forms[1]}`;
-}
-
-export function InventoryList({ items }: { items: InventoryListItem[] }) {
+export function InventoryList({
+  items,
+  shelfLife,
+}: {
+  items: InventoryListItem[];
+  shelfLife: ShelfLifeTable;
+}) {
   const today = useToday();
+  // The sheet keeps showing the last selected item while it animates closed.
+  const [selected, setSelected] = useState<InventoryListItem | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   if (items.length === 0) return <EmptyState />;
   // The device's date is only known after hydration.
@@ -60,46 +59,75 @@ export function InventoryList({ items }: { items: InventoryListItem[] }) {
             {group.label}
             <span className="ml-1.5 font-normal">({group.items.length})</span>
           </h2>
-          <ul className="divide-y rounded-xl border bg-card">
+          <ul className="divide-y overflow-hidden rounded-xl border bg-card">
             {group.items.map((item) => (
-              <InventoryRow key={item.id} item={item} today={today} />
+              <InventoryRow
+                key={item.id}
+                item={item}
+                today={today}
+                onOpen={() => {
+                  setSelected(item);
+                  setSheetOpen(true);
+                }}
+              />
             ))}
           </ul>
         </section>
       ))}
+      <ItemSheet
+        item={selected}
+        open={sheetOpen}
+        onOpenChange={setSheetOpen}
+        shelfLife={shelfLife}
+      />
     </div>
   );
 }
 
-function InventoryRow({ item, today }: { item: InventoryListItem; today: string }) {
+function InventoryRow({
+  item,
+  today,
+  onOpen,
+}: {
+  item: InventoryListItem;
+  today: string;
+  onOpen: () => void;
+}) {
   const location = LOCATION_META[item.location];
   const LocationIcon = location.icon;
   const tone = expiryTone(daysUntilExpiry(item.expiryDate, today));
 
   return (
-    <li className="flex items-center gap-3 px-3 py-3">
-      <span
-        className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
-        title={location.label}
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex w-full items-center gap-3 px-3 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted focus-visible:outline-none active:bg-muted"
       >
-        <LocationIcon className="size-4" aria-hidden="true" />
-        <span className="sr-only">{location.label}</span>
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate font-medium">{item.name}</p>
-        <p className="truncate text-sm text-muted-foreground">
-          {formatQuantity(item.quantity, item.unit)} · {item.categoryName}
-          {item.ownerName && <> · {item.ownerName}</>}
-        </p>
-      </div>
-      <span
-        className={cn(
-          "shrink-0 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap",
-          TONE_CLASSES[tone],
-        )}
-      >
-        {expiryBadgeLabel(item.expiryDate, today)}
-      </span>
+        <span
+          className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
+          title={location.label}
+        >
+          <LocationIcon className="size-4" aria-hidden="true" />
+          <span className="sr-only">{location.label}</span>
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium">{item.name}</span>
+          <span className="block truncate text-sm text-muted-foreground">
+            {formatQuantity(item.quantity, item.unit)} · {item.categoryName}
+            {item.ownerName && <> · {item.ownerName}</>}
+          </span>
+        </span>
+        <span
+          className={cn(
+            "shrink-0 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap",
+            TONE_CLASSES[tone],
+          )}
+        >
+          {expiryBadgeLabel(item.expiryDate, today)}
+        </span>
+        <ChevronRight className="-mr-1 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      </button>
     </li>
   );
 }
