@@ -4,18 +4,27 @@ import { Plus } from "lucide-react";
 import { Suspense } from "react";
 
 import { requireActiveHousehold } from "@/lib/household";
-import { getActiveItems, getShelfLifeTable } from "@/lib/inventory";
+import {
+  getActiveItems,
+  getCategories,
+  getLocationCounts,
+  getShelfLifeTable,
+} from "@/lib/inventory";
+import { parseInventoryParams } from "@/lib/inventory-view";
 
-import { InventoryList, InventoryListSkeleton } from "./inventory-list";
+import { InventoryListSkeleton, InventoryView } from "./inventory-list";
 
 export const metadata: Metadata = { title: "Inventory · FoodSense" };
 
-export default function InventoryPage() {
+// /inventory?view=expiring|location|category&loc=fridge|freezer|pantry&q=…
+// See src/lib/inventory-view.ts.
+export default function InventoryPage({ searchParams }: PageProps<"/inventory">) {
   return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-bold tracking-tight">Expiring soon</h1>
+    <div className="space-y-2">
+      <h1 className="text-2xl font-bold tracking-tight">Inventory</h1>
+      {/* searchParams is request data: read it inside the boundary (Cache Components). */}
       <Suspense fallback={<InventoryListSkeleton />}>
-        <InventoryItems />
+        <InventoryContent searchParams={searchParams} />
       </Suspense>
 
       {/* Floating add button, above the bottom tab bar, inside the app column. */}
@@ -32,12 +41,29 @@ export default function InventoryPage() {
   );
 }
 
-async function InventoryItems() {
-  // Only items in a household the user is verified to belong to.
+async function InventoryContent({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = parseInventoryParams(await searchParams);
+  // Only items in a household the user is verified to belong to. Search and
+  // the location filter are applied in the database query.
   const household = await requireActiveHousehold();
-  const [items, shelfLife] = await Promise.all([
-    getActiveItems(household.id),
+  const [items, counts, categories, shelfLife] = await Promise.all([
+    getActiveItems(household.id, { q: params.q, loc: params.loc }),
+    getLocationCounts(household.id, params.q),
+    getCategories(),
     getShelfLifeTable(),
   ]);
-  return <InventoryList items={items} shelfLife={shelfLife} />;
+
+  return (
+    <InventoryView
+      params={params}
+      items={items}
+      counts={counts}
+      categories={categories}
+      shelfLife={shelfLife}
+    />
+  );
 }

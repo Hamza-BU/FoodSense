@@ -71,7 +71,8 @@ npm test        # run unit tests once (Vitest)
 - `src/db/constants.ts`: dependency-free values (`ITEM_UNITS`) that client components can import. Client code must not import values from `@/db/schema` (it pulls in Drizzle); `import type` is fine.
 - `src/components/storage-locations.ts`: fridge/freezer/pantry labels and icons.
 - `src/app/(app)/add/`: the add hub (`page.tsx`) and `manual/` (manual add form).
-- `src/app/(app)/inventory/`: the inventory list (`inventory-list.tsx` is the client list, `item-sheet.tsx` the item details + actions sheet) and `[id]/edit/`.
+- `src/app/(app)/inventory/`: the inventory page. `inventory-list.tsx` (`InventoryView`: sticky controls, summary, sections, rows), `inventory-controls.tsx` (search, view switcher, location chips), `item-sheet.tsx` (item details + actions) and `[id]/edit/`.
+- `src/lib/inventory-view.ts`: pure view logic for `/inventory` (URL params, `escapeLike`, `groupByLocation`, `groupByCategory`, `summarizeItems`). Tested in `inventory-view.test.ts`.
 - `src/db/seed.ts`: seeds categories and shelf-life rules (`npm run db:seed`).
 - Unit tests live next to the code as `*.test.ts` (Vitest; config in `vitest.config.mts`).
 
@@ -183,7 +184,15 @@ Tables (`src/db/schema/inventory.ts`):
 - `/add/manual`: a server component loads the categories, the shelf-life table and the household members, and passes them to the client `ItemForm` (`mode="add"`). Choosing a category sets the location to its `default_location` unless the user already picked a location. The form previews the predicted expiry live from the passed-in rules (or the "printed date" toggle's date).
 - `addInventoryItem` (`src/lib/inventory-actions.ts`): `requireUser()`, zod validation, `requireActiveHousehold()` (rejects the submit if the form's household isn't the active one any more), checks the category exists and the owner is a household member, recomputes the expiry, then inserts the `inventory_items` row and an `added` `item_events` row in one transaction, and calls `revalidatePath("/inventory")`. Field errors come back per field; prices are entered in dollars and stored as cents.
 - The form submits through `onSubmit` + `startTransition`, not `action={...}`: React resets a form after a form action, which breaks controlled selects and date inputs.
-- `/inventory` ("Expiring soon"): the server loads active items for the active household, sorted by `expiry_date`. The client list groups them (Expired, Today, Tomorrow, This week = 2–7 days, Later) and picks badges (red: expired/today, amber: 1–3 days, neutral otherwise).
+- `/inventory`: the server loads active items for the active household, sorted by `expiry_date`, and the client groups them for the current view. Default view "Expiring soon": Expired, Today, Tomorrow, This week = 2–7 days, Later. Badges: red = expired/today, amber = 1–3 days, neutral otherwise.
+
+## Inventory views, filters and search
+
+- **The view lives in the URL**: `/inventory?view=expiring|location|category&loc=fridge|freezer|pantry&q=milk`. No params = "Expiring soon", all locations, no search. Defaults are left out of the URL. Parse with `parseInventoryParams()` and build links with `inventoryHref()` (`src/lib/inventory-view.ts`); don't hand-build these URLs.
+- The page reads `searchParams` inside `<Suspense>` (Cache Components) and passes `q` and `loc` to `getActiveItems(householdId, { q, loc })`. **Search and the location filter run in the database query**: ILIKE on the item name or category name, with the input escaped by `escapeLike()` (`%`, `_` and `\` match literally), always scoped to the household and `status = 'active'`. `getLocationCounts(householdId, q)` gives the chip counts (search applied, location filter not).
+- Grouping is client-side and pure: `groupByExpiry` (expiry-status.ts), `groupByLocation` (Fridge, Freezer, Pantry), `groupByCategory` (categories' `sort_order`). Empty sections are hidden; items are sorted by expiry inside each section. Every view uses the same row component and item sheet.
+- Controls (`inventory-controls.tsx`) never hold view state: each change calls `navigate()`, which does `router.push` (view, chips, starting/clearing a search) or `router.replace` (refining a search; debounced 250 ms) inside a transition, so the current list stays (dimmed) while the server renders the next one.
+- The controls stick under the header (`top: 3rem + 1px + safe area`, `z-20`, below the header's `z-30` and the tab bar's `z-40`). The list has bottom padding so the floating "+" button never covers the last row.
 - **"Today" is the device's date, not the server's.** Anything that depends on today (grouping, badges, default purchase date, the expiry preview) runs in a client component using `useToday()`, and renders a skeleton until hydration. Date logic takes `today` as a parameter so it's testable.
 
 ## Item actions
