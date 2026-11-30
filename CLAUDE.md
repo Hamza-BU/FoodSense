@@ -53,7 +53,9 @@ npm test        # run unit tests once (Vitest)
 - `src/db/schema/`: Drizzle table definitions, one file per area, re-exported from `src/db/schema/index.ts`.
 - `drizzle/`: generated SQL migrations + snapshots. Commit them; don't hand-edit them.
 - `src/lib/invite-code.ts`: `generateInviteCode()` for household invite codes.
-- `src/app/(auth)/`: route group for `/login` and `/signup` (centered layout, outside the app shell). `actions.ts` holds the auth server actions.
+- `src/app/(auth)/`: route group for `/login` and `/signup` (centered layout, outside the app shell). `actions.ts` holds the auth server actions (including `signInWithGoogle`).
+- `src/app/auth/callback/route.ts`: OAuth callback (exchanges the code for a session). `src/components/google-sign-in.tsx`: "Continue with Google" button + "or" divider.
+- `src/lib/urls.ts`: `safeNextPath()` (open-redirect guard), `originFrom()` (site origin for OAuth redirects), login error codes. Tested in `urls.test.ts`.
 - `src/lib/auth.ts`: `getCurrentUser()` / `requireUser()` for server code.
 - `src/components/app-header.tsx`: (app) header contents (server) and the household gate. Renders `household-switcher.tsx` (client Sheet) + display name + `log-out-button.tsx` (form POST to `/auth/logout`).
 - `src/components/centered-shell.tsx`: centered layout shared by `(auth)` and `/onboarding`.
@@ -93,6 +95,7 @@ Env vars (in `.env.local`; names listed in `.env.example`), found in the Supabas
 
 - `NEXT_PUBLIC_SUPABASE_URL`: project URL, `https://<project-ref>.supabase.co`
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: publishable key (`sb_publishable_...`)
+- `NEXT_PUBLIC_SITE_URL` (optional): the site's public URL, used for OAuth redirects. Empty = taken from the request (fine for localhost and Vercel); set it in production.
 
 ## Auth (Supabase email + password)
 
@@ -105,7 +108,10 @@ Env vars (in `.env.local`; names listed in `.env.example`), found in the Supabas
 - **The proxy isn't the only check.** Server Actions and Route Handlers must re-check the user themselves (`requireUser()`), because a proxy matcher can silently stop covering a route.
 - **In server code**, use `getCurrentUser()` (returns `{ id, email }` or `null`) or `requireUser()` (redirects to `/login`) from `@/lib/auth`. Both verify the JWT with `getClaims()`; never use `getSession()` on the server. They're deduped per request with React `cache()`, and call `await connection()` first: Supabase reads `Date.now()` to check token expiry, which Cache Components rejects during prerendering unless the work is marked request-time.
 - **Cache Components is on**, so any component that calls these (i.e. reads cookies) must render inside a `<Suspense>` boundary. Keep session reads out of a layout's top level; put them in a child component (see `UserMenu` in the app layout and `HomeActions` on `/`).
-- **Profiles are created by a database trigger.** `handle_new_user()` (migration `drizzle/0001_profile_on_signup.sql`, `SECURITY DEFINER`, `search_path = ''`) runs after each insert into `auth.users` and creates the `public.profiles` row. `display_name` comes from `options.data.display_name` passed to `signUp`. Don't insert profiles from app code.
+- **Continue with Google (OAuth, PKCE)**: the button on `/login` and `/signup` posts to the `signInWithGoogle` server action, which calls `signInWithOAuth({ provider: "google", options: { redirectTo } })` with the server client (that stores the PKCE code verifier in a cookie) and redirects to Google. `redirectTo` is `<origin>/auth/callback?next=<path>`, where the origin comes from `originFrom()` (`NEXT_PUBLIC_SITE_URL`, else the request's X-Forwarded-Host/Host), never hard-coded. Every `<origin>/auth/callback` must be in Supabase → Authentication → URL Configuration → Redirect URLs.
+- **Callback** `GET /auth/callback` (`src/app/auth/callback/route.ts`): `exchangeCodeForSession(code)` sets the session cookies, then redirects to `next`. On any failure (no code, user cancelled, exchange error) it redirects to `/login?error=oauth`, which the login page maps to "Google sign-in didn't work. Please try again." Only known codes are mapped (`loginErrorMessage`); never echo `?error` text. The proxy doesn't block `/auth/callback` (it's neither protected nor a logged-out-only page). New Google users have no household, so the (app) layout sends them to `/onboarding` as usual.
+- **Safe redirects: never redirect to a `next` (or any user-supplied path) without `safeNextPath()`.** It only allows relative paths starting with a single `/` (no `//`, no backslashes, no control characters, no full URLs) and falls back to `/inventory`.
+- **Profiles are created by a database trigger.** `handle_new_user()` (migration `drizzle/0001_profile_on_signup.sql`, `SECURITY DEFINER`, `search_path = ''`) runs after each insert into `auth.users` and creates the `public.profiles` row. `display_name` is the first non-empty of `display_name` (our sign-up form's `options.data.display_name`), `full_name`, `name` (Google), or the part of the email before `@`, capped at 50 characters (`drizzle/0005_google_display_name.sql`). The trigger only runs for new `auth.users` rows: a Google identity linked to an existing account keeps the existing profile. Don't insert profiles from app code.
 
 ## Households
 

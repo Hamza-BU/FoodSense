@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { GoogleSignIn, OrDivider } from "@/components/google-sign-in";
 import {
   Card,
   CardContent,
@@ -7,6 +8,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { DEFAULT_AFTER_LOGIN } from "@/lib/urls";
 
 import { SignupForm } from "./signup-form";
 
@@ -19,7 +21,10 @@ export default function SignupPage() {
         <CardTitle className="text-xl">Create your account</CardTitle>
         <CardDescription>Start tracking your food in under a minute.</CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-4">
+        {/* New Google users get an account on first sign-in. */}
+        <GoogleSignIn next={DEFAULT_AFTER_LOGIN} />
+        <OrDivider />
         <SignupForm />
       </CardContent>
     </Card>

@@ -1,10 +1,12 @@
 "use server";
 
 import type { AuthError } from "@supabase/supabase-js";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { createClient } from "@/lib/supabase/server";
+import { originFrom, safeNextPath } from "@/lib/urls";
 
 // Shared state shape for the login and sign-up forms (used with useActionState).
 export type AuthFormState = {
@@ -147,6 +149,43 @@ export async function logIn(
   if (error) return { error: friendlyAuthError(error), values };
 
   redirect("/inventory");
+}
+
+/**
+ * "Continue with Google": starts Supabase's OAuth flow (PKCE). Supabase
+ * stores the PKCE code verifier in a cookie (set here through the server
+ * client), then we send the browser to Google. Google returns to Supabase,
+ * which redirects to /auth/callback?code=…&next=… (src/app/auth/callback/route.ts),
+ * where the code is exchanged for a session.
+ */
+export async function signInWithGoogle(formData: FormData): Promise<void> {
+  const next = safeNextPath(formString(formData, "next"));
+
+  // Built from NEXT_PUBLIC_SITE_URL or the request, never hard-coded, so it
+  // works locally and on Vercel. Must be on Supabase's redirect allow list.
+  const h = await headers();
+  const origin = originFrom({
+    siteUrl: process.env.NEXT_PUBLIC_SITE_URL,
+    forwardedHost: h.get("x-forwarded-host"),
+    forwardedProto: h.get("x-forwarded-proto"),
+    host: h.get("host"),
+  });
+  if (!origin) redirect("/login?error=oauth");
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider: "google",
+    options: {
+      redirectTo: `${origin}/auth/callback?next=${encodeURIComponent(next)}`,
+    },
+  });
+
+  if (error || !data.url) {
+    console.error("Google sign-in failed to start:", error?.code, error?.message);
+    redirect("/login?error=oauth");
+  }
+
+  redirect(data.url);
 }
 
 // Log out lives in src/app/auth/logout/route.ts (a plain form POST), not here.
