@@ -3,6 +3,8 @@ import Link from "next/link";
 import { Plus } from "lucide-react";
 import { Suspense } from "react";
 
+import { requireUser } from "@/lib/auth";
+import { getLatestDigest } from "@/lib/digest-server";
 import { requireActiveHousehold } from "@/lib/household";
 import {
   getActiveItems,
@@ -49,12 +51,14 @@ async function InventoryContent({
   const params = parseInventoryParams(await searchParams);
   // Only items in a household the user is verified to belong to. Search and
   // the location filter are applied in the database query.
-  const household = await requireActiveHousehold();
-  const [items, counts, categories, shelfLife] = await Promise.all([
+  const [user, household] = await Promise.all([requireUser(), requireActiveHousehold()]);
+  const [items, counts, categories, shelfLife, digest] = await Promise.all([
     getActiveItems(household.id, { q: params.q, loc: params.loc }),
     getLocationCounts(household.id, params.q),
     getCategories(),
     getShelfLifeTable(),
+    // The banner compares its date with the device's today.
+    getLatestDigest(user.id),
   ]);
 
   return (
@@ -64,6 +68,7 @@ async function InventoryContent({
       counts={counts}
       categories={categories}
       shelfLife={shelfLife}
+      digest={digest}
     />
   );
 }

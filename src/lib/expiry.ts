@@ -146,13 +146,21 @@ export function minDate(a: CalendarDate, b: CalendarDate): CalendarDate {
  * Vercel), which can be a day off from the user's.
  */
 export function today(timeZone?: string): CalendarDate {
+  return dateInTimeZone(new Date(), timeZone);
+}
+
+/**
+ * The calendar date at instant `at` in a timezone (an IANA name). Throws a
+ * RangeError for an unknown timezone.
+ */
+export function dateInTimeZone(at: Date, timeZone?: string): CalendarDate {
   // en-CA formats dates as YYYY-MM-DD.
   return new Intl.DateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).format(new Date());
+  }).format(at);
 }
 
 /**

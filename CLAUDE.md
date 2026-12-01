@@ -38,6 +38,7 @@ npm run build   # production build
 npm run lint    # run ESLint
 npm run start   # serve the production build (run `npm run build` first)
 npm test        # run unit tests once (Vitest)
+npm run inngest:dev  # local Inngest dev server (UI at http://localhost:8288), pointed at /api/inngest
 ```
 
 ## Project structure
@@ -79,6 +80,9 @@ npm test        # run unit tests once (Vitest)
 - `src/app/(app)/add/`: the add hub (`page.tsx`) and `manual/` (manual add form).
 - `src/app/(app)/inventory/`: the inventory page. `inventory-list.tsx` (`InventoryView`: sticky controls, summary, sections, rows), `inventory-controls.tsx` (search, view switcher, location chips), `item-sheet.tsx` (item details + actions) and `[id]/edit/`.
 - `src/lib/inventory-view.ts`: pure view logic for `/inventory` (URL params, `escapeLike`, `groupByLocation`, `groupByCategory`, `summarizeItems`). Tested in `inventory-view.test.ts`.
+- `src/inngest/client.ts`: the Inngest client. `src/inngest/functions/`: background functions (listed in `index.ts`). `src/app/api/inngest/route.ts`: serves them.
+- `src/lib/digest.ts`: pure digest logic (timezones, notify hour, payload, message text). `src/lib/digest-server.ts` (server-only): finding due users, creating digests, `deliverDigest()`, `getLatestDigest()`.
+- `src/components/timezone-sync.tsx` + `src/lib/profile-actions.ts` (`saveTimezone`): saves the browser's timezone to the profile.
 - `src/db/seed.ts`: seeds categories and shelf-life rules (`npm run db:seed`).
 - Unit tests live next to the code as `*.test.ts` (Vitest; config in `vitest.config.mts`).
 
@@ -100,6 +104,7 @@ Env vars (in `.env.local`; names listed in `.env.example`), found in the Supabas
 - `NEXT_PUBLIC_SUPABASE_URL`: project URL, `https://<project-ref>.supabase.co`
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: publishable key (`sb_publishable_...`)
 - `OFF_USER_AGENT` (server only): User-Agent for Open Food Facts, `"FoodSense/0.1 (your-contact-email)"`. OFF requires an app name and contact; never hard-code a real email. Empty = barcode lookups report "unavailable".
+- `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY` (production only): Inngest keys. Leave empty locally; `npm run dev` uses the Inngest dev server.
 - `NEXT_PUBLIC_SITE_URL` (optional): the site's public URL, used for OAuth redirects. Empty = taken from the request (fine for localhost and Vercel); set it in production.
 
 ## Auth (Supabase email + password)
@@ -255,6 +260,26 @@ Rules for item data:
 - PLU codes are the numbers on fruit/vegetable stickers, not barcodes. `classifyCode()` (`src/lib/barcode.ts`) tells them apart: **4 digits, 3000–4999** = conventional produce (4011 = bananas); **5 digits starting with 9** = organic, stored and looked up as the 4-digit code with `organic = true` (94011 → 4011). The old "8" (GMO) prefix is no longer used and is rejected; any other 4- or 5-digit input is invalid. Everything else goes to `normalizeBarcode()`.
 - `plu_codes` (shared by all households): `code` (4 digits), `name`, `category_slug`, `default_location` (only when it differs from the category's default, e.g. bananas, onions, potatoes, tomatoes → pantry), `source` = `seed` | `user`. `npm run db:seed` upserts ~60 common codes from the IFPS list (the official list wins over user-named rows for the same code).
 - **PLU lookups never call Open Food Facts** (it doesn't have them): `lookupBarcode` checks `plu_codes` only. Found → prefill name ("Organic …" via `organicName()` for 9-prefixed codes), category, location (the code's `default_location`, else the category's), unit "item", and the predicted expiry. Not found → "We don't know this produce code yet…"; on save `addInventoryItem` (hidden `pluCode` / `pluOrganic` fields) inserts the code with `source = user` and the base name (`stripOrganic()`), with `ON CONFLICT DO NOTHING`: user input never overwrites seed rows or a code someone already named.
+
+## Background jobs (Inngest)
+
+- **Where**: the client is `src/inngest/client.ts` (`id: "foodsense"`). Each function is a file in `src/inngest/functions/`, added to the `functions` array in `src/inngest/functions/index.ts`. `src/app/api/inngest/route.ts` serves them (`GET`/`POST`/`PUT` from `serve()` in `inngest/next`). Inngest calls that endpoint over HTTP to run each step.
+- **The proxy skips `/api/inngest`** (excluded in the `src/proxy.ts` matcher): Inngest's requests have no user session and must never be redirected. They're verified with `INNGEST_SIGNING_KEY` instead.
+- **Local dev**: run `npm run dev` and `npm run inngest:dev` side by side. The client sets `isDev` when `NODE_ENV === "development"`, so it talks to the dev server (http://localhost:8288) and needs no keys. The dev server UI lists functions and runs, sends events, invokes functions, and runs crons on schedule.
+- **Production**: cloud mode. Set `INNGEST_EVENT_KEY` and `INNGEST_SIGNING_KEY` (Inngest dashboard, or its Vercel integration) and sync the app's `/api/inngest` URL in Inngest.
+- **Inngest v4 API**: triggers go inside the options (`createFunction({ id, triggers: [{ cron }, myEvent] }, handler)`); typed events use `eventType(name, { schema })` and `event.is(myEvent)`.
+- **Step rules**: anything non-deterministic (like "now") goes inside a `step.run()` so retries and replays see the same value. Step results are JSON (a `Date` comes back as a string). Jobs use `db` directly and bypass RLS, so scope every query yourself (e.g. join `household_members` on the user).
+
+## Daily expiry digest
+
+- **Profile settings** (`profiles`): `timezone` (IANA name, default `"UTC"`), `notify_push` (default true), `notify_email` (default false), `notify_hour` (0–23 local hour, default 18 = 6 PM; check constraint). `TimezoneSync` (rendered by the app header on every app page, so also right after login) compares `Intl.DateTimeFormat().resolvedOptions().timeZone` with the saved value and calls `saveTimezone` only when they differ. The server validates it with `isValidTimeZone()`.
+- **`notification_digests`** (`src/db/schema/notifications.ts`): `user_id` (→ profiles, cascade), `local_date`, `item_count`, `payload` (jsonb `DigestPayload`: `{ households: [{ id, name, items: [{ name, location, expiryDate }] }] }`), `created_at`, `sent_push_at` / `sent_email_at` (null until that channel has sent it). RLS on.
+- **The job** (`src/inngest/functions/expiry-check.ts`, id `daily-expiry-check`): cron `0 * * * *` (every hour, on the hour), plus the event `foodsense/expiry-check.requested` for manual runs (optional `data.at`, an ISO instant, runs it "as if" at that time). Steps: `pick-time` (fixes the instant), `find-due-users` (`findDueUsers()`: the local hour per distinct timezone, then the users whose `(notify_hour, timezone)` match; unknown timezones never match), then one `digest-batch-N` step per 50 users, run in parallel. Within a batch each user is independent (`Promise.allSettled`); if any failed, the step throws and Inngest retries it. A batch that still fails is logged without stopping the others.
+- **Per user** (`createDailyDigest()`): local today/tomorrow from their timezone (`localTodayAndTomorrow()`); active items in **all** their households with `today <= expiry_date <= tomorrow` (already-expired items are left out). None → nothing. Otherwise insert one digest row.
+- **RULE: at most one expiry notification per user per day.** `UNIQUE (user_id, local_date)` + `INSERT … ON CONFLICT DO NOTHING RETURNING`; `deliverDigest()` is called **only when the insert returned a row**. Retries, overlapping runs and manual runs therefore never notify twice. Never deliver from code that didn't just create the row. (Consequence: if delivery throws after the insert, a retry won't redeliver. When push/email arrive, resend from rows whose `sent_*_at` is null rather than re-inserting.)
+- **Delivery**: `deliverDigest()` only logs for now (`[FoodSense] expiry digest for user … : 3 items expire soon: Milk, Spinach and 1 more`). The text comes from `buildDigestMessage()` (pure, `src/lib/digest.ts`): up to two names, soonest first across all households, then "and N more". Push and email must reuse it and set `sent_push_at` / `sent_email_at`. Digests are created whatever `notify_push` / `notify_email` say (the in-app banner uses them); the channels will check those flags.
+- **In-app banner**: `/inventory` loads the user's latest digest (`getLatestDigest()`), and `DigestBanner` (`src/app/(app)/inventory/digest-banner.tsx`) shows "3 items expire soon. Use them first!" only when its `local_date` is the device's today (`useToday()`). Tapping it switches to the Expiring soon view (all locations, no search); the X dismisses it on this device (localStorage, per digest id).
+- Tests: `src/lib/digest.test.ts` (notify hour across timezones and DST, local today/tomorrow, payload grouping, messages).
 
 ## Next.js version note
 

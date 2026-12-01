@@ -7,6 +7,7 @@ import { getUserHouseholds, requireActiveHousehold } from "@/lib/household";
 
 import { HouseholdSwitcher } from "./household-switcher";
 import { LogOutButton } from "./log-out-button";
+import { TimezoneSync } from "./timezone-sync";
 
 // Header contents for the (app) layout. Doubles as the app's gate:
 // requireActiveHousehold() sends logged-out users to /login and users
@@ -21,7 +22,7 @@ export async function AppHeaderContent() {
   const [households, [profile]] = await Promise.all([
     getUserHouseholds(user.id),
     db
-      .select({ displayName: profiles.displayName })
+      .select({ displayName: profiles.displayName, timezone: profiles.timezone })
       .from(profiles)
       .where(eq(profiles.id, user.id))
       .limit(1),
@@ -32,6 +33,7 @@ export async function AppHeaderContent() {
 
   return (
     <>
+      {profile && <TimezoneSync savedTimeZone={profile.timezone} />}
       <HouseholdSwitcher
         activeId={active.id}
         activeName={active.name}

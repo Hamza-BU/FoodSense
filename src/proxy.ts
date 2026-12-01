@@ -16,7 +16,9 @@ export const config = {
      * - _next/image (image optimization)
      * - favicon.ico and other metadata files
      * - image files (svg, png, jpg, jpeg, gif, webp, ico, avif)
+     * - api/inngest: called by Inngest (signed requests, no user session), so
+     *   it must never be redirected or have auth cookies refreshed
      */
-    "/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|avif)$).*)",
+    "/((?!api/inngest|_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|avif)$).*)",
   ],
 };

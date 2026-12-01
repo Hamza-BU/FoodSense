@@ -28,6 +28,7 @@ import {
 } from "@/lib/inventory-view";
 import { cn } from "@/lib/utils";
 
+import { DigestBanner, type BannerDigest } from "./digest-banner";
 import { formatQuantity } from "./format";
 import { InventoryControls, type Navigate } from "./inventory-controls";
 import { ItemSheet } from "./item-sheet";
@@ -53,6 +54,7 @@ export function InventoryView({
   counts,
   categories,
   shelfLife,
+  digest,
 }: {
   params: InventoryParams;
   items: InventoryListItem[];
@@ -60,6 +62,8 @@ export function InventoryView({
   counts: Record<StorageLocation, number>;
   categories: CategoryOption[];
   shelfLife: ShelfLifeTable;
+  /** The user's latest expiry digest; the banner shows it only if it's for today. */
+  digest: BannerDigest | null;
 }) {
   const router = useRouter();
   const today = useToday();
@@ -90,8 +94,20 @@ export function InventoryView({
     setSheetOpen(true);
   };
 
+  const isDefaultView = params.view === "expiring" && !params.loc && !params.q;
+
   return (
     <>
+      {digest && (
+        <DigestBanner
+          digest={digest}
+          onShow={
+            isDefaultView
+              ? undefined
+              : () => navigate({ view: "expiring", loc: null, q: "" }, "push")
+          }
+        />
+      )}
       <div
         className={cn(
           "sticky z-20 -mx-4 space-y-2 border-b bg-background/95 px-4 pt-2 pb-3 backdrop-blur supports-[backdrop-filter]:bg-background/85",
