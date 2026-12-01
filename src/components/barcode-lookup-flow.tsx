@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { Apple, Loader2, PackageSearch, WifiOff } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { FormMessage } from "@/components/form-parts";
 import { ItemForm } from "@/components/item-form";
@@ -34,28 +34,46 @@ export function BarcodeLookupFlow({
   barcode,
   onScanAnother,
   formData,
+  startedAt,
 }: {
   barcode: string;
   /** Called by "Scan another" after saving, or "Try another" on errors. */
   onScanAnother: () => void;
   formData: BarcodeFormData;
+  /** performance.now() when the code was scanned/typed (dev timing only). */
+  startedAt?: number;
 }) {
   const today = useToday();
   const [result, setResult] = useState<BarcodeLookupResult | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // One server call per lookup, even when React runs effects twice in dev.
+  const pending = useRef<{ key: string; promise: Promise<BarcodeLookupResult> } | null>(null);
 
   useEffect(() => {
     // The predicted expiry needs the device's date (known after hydration).
     if (!today) return;
+    const key = `${barcode}|${today}|${attempt}`;
+    if (pending.current?.key !== key) {
+      pending.current = {
+        key,
+        promise: lookupBarcode({ code: barcode, today }).catch(
+          (): BarcodeLookupResult => ({ status: "unavailable", barcode }),
+        ),
+      };
+    }
     let cancelled = false;
-    lookupBarcode({ code: barcode, today }).then(
-      (r) => !cancelled && setResult(r),
-      () => !cancelled && setResult({ status: "unavailable", barcode }),
-    );
+    void pending.current.promise.then((r) => !cancelled && setResult(r));
     return () => {
       cancelled = true;
     };
   }, [barcode, today, attempt]);
+
+  // Development only: how long from scan (or typed code) to the saved item.
+  const onAdded = () => {
+    if (process.env.NODE_ENV === "development" && startedAt !== undefined) {
+      console.log(`[FoodSense] scan → saved in ${Math.round(performance.now() - startedAt)} ms`);
+    }
+  };
 
   if (!result) {
     return (
@@ -89,6 +107,7 @@ export function BarcodeLookupFlow({
               productBarcode: result.product.barcode,
             }}
             addAnother={scanAnother}
+            onAdded={onAdded}
           />
         </div>
       );
@@ -110,6 +129,7 @@ export function BarcodeLookupFlow({
             {...formData}
             prefill={{ productBarcode: result.barcode }}
             addAnother={scanAnother}
+            onAdded={onAdded}
           />
         </div>
       );
@@ -128,6 +148,7 @@ export function BarcodeLookupFlow({
               unit: "item",
             }}
             addAnother={scanAnother}
+            onAdded={onAdded}
           />
         </div>
       );
@@ -156,6 +177,7 @@ export function BarcodeLookupFlow({
               pluOrganic: result.organic,
             }}
             addAnother={scanAnother}
+            onAdded={onAdded}
           />
         </div>
       );

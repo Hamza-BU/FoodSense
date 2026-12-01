@@ -163,3 +163,53 @@ export function stripOrganic(name: string): string {
   const rest = name.trim().replace(/^organic\s+/i, "");
   return rest.charAt(0).toUpperCase() + rest.slice(1);
 }
+
+// ------------------------------------------------------------ camera scans
+
+/** Formats the camera scanner looks for: product barcodes only. */
+export const SCAN_FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e"] as const;
+export type ScanFormat = (typeof SCAN_FORMATS)[number];
+
+/**
+ * Canonical barcode for a camera read, or null if it fails validation. The
+ * detector tells us the format, so an 8-digit UPC-E is expanded as UPC-E even
+ * when its digits would also pass as an EAN-8.
+ */
+export function normalizeScannedCode(raw: string, format: string): string | null {
+  const digits = raw.replace(/[\s-]/g, "");
+  if (format === "upc_e") {
+    // Without its check digit we can't validate it, so only accept 8 digits.
+    const upcA = digits.length === 8 ? expandUpcE(digits) : null;
+    return upcA ? `0${upcA}` : null;
+  }
+  const normalized = normalizeBarcode(digits);
+  return normalized.ok ? normalized.barcode : null;
+}
+
+/**
+ * Guards against misreads: accepts a code only after the same valid code has
+ * been read `required` times in a row. Feed it each successful read (already
+ * normalized); frames with no read don't count either way. A different code
+ * starts the count again.
+ */
+export function createScanConfirmer(required = 2) {
+  let last: string | null = null;
+  let count = 0;
+  return {
+    /** Returns the code once confirmed, otherwise null. */
+    push(code: string | null): string | null {
+      if (!code) return null;
+      if (code === last) {
+        count++;
+      } else {
+        last = code;
+        count = 1;
+      }
+      return count >= required ? code : null;
+    },
+    reset() {
+      last = null;
+      count = 0;
+    },
+  };
+}

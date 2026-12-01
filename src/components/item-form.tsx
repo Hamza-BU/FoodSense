@@ -100,6 +100,8 @@ type Props = {
       prefill?: ItemPrefill;
       /** Replaces the default "Add another" (which just clears the form). */
       addAnother?: { label: string; onClick: () => void };
+      /** Called once the item is saved. */
+      onAdded?: () => void;
     }
   | { mode: "edit"; item: EditableItem }
 );
@@ -124,7 +126,11 @@ export function ItemForm(props: Props) {
   const router = useRouter();
   const [state, formAction, pending] = useActionState(
     async (prev: ItemFormState, formData: FormData): Promise<ItemFormState> => {
-      if (mode === "add") return addInventoryItem(prev, formData);
+      if (props.mode === "add") {
+        const result = await addInventoryItem(prev, formData);
+        if (result.status === "success") props.onAdded?.();
+        return result;
+      }
 
       const result = await editInventoryItem(prev, formData);
       // Handled here, not in an effect: a successful save bumps the item's
@@ -490,12 +496,21 @@ export function ItemForm(props: Props) {
       </FormField>
 
       {mode === "add" ? (
-        <SubmitButton
-          pending={pending}
-          label={needsCategory ? "Pick a category to add" : "Add item"}
-          pendingLabel="Adding…"
-          disabled={needsCategory}
-        />
+        <div
+          className={cn(
+            // Prefilled (scan) forms: keep the button on screen above the tab
+            // bar, so saving is one tap without scrolling.
+            prefill &&
+              "sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 border-t bg-background/95 px-4 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/85",
+          )}
+        >
+          <SubmitButton
+            pending={pending}
+            label={needsCategory ? "Pick a category to add" : "Add item"}
+            pendingLabel="Adding…"
+            disabled={needsCategory}
+          />
+        </div>
       ) : (
         <div className="flex flex-col gap-3">
           <SubmitButton pending={pending} label="Save changes" pendingLabel="Saving…" />

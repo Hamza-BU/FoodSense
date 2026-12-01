@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   classifyCode,
+  createScanConfirmer,
   expandUpcE,
   gtinCheckDigit,
   normalizeBarcode,
+  normalizeScannedCode,
   organicName,
   stripOrganic,
 } from "./barcode";
@@ -136,5 +138,49 @@ describe("organicName / stripOrganic", () => {
     expect(stripOrganic("Organic bananas")).toBe("Bananas");
     expect(stripOrganic("organic Gala apples")).toBe("Gala apples");
     expect(stripOrganic("Dragon fruit")).toBe("Dragon fruit");
+  });
+});
+
+describe("normalizeScannedCode", () => {
+  it("normalizes camera reads the same way as typed codes", () => {
+    expect(normalizeScannedCode("3017620422003", "ean_13")).toBe("3017620422003");
+    expect(normalizeScannedCode("036000291452", "upc_a")).toBe("0036000291452");
+    expect(normalizeScannedCode("96385074", "ean_8")).toBe("96385074");
+  });
+
+  it("expands UPC-E using the reported format", () => {
+    expect(normalizeScannedCode("04252614", "upc_e")).toBe("0042100005264");
+    // 6-digit UPC-E without its check digit can't be validated.
+    expect(normalizeScannedCode("425261", "upc_e")).toBeNull();
+  });
+
+  it("rejects reads that fail the check digit", () => {
+    expect(normalizeScannedCode("3017620422004", "ean_13")).toBeNull();
+    expect(normalizeScannedCode("04252615", "upc_e")).toBeNull();
+  });
+});
+
+describe("createScanConfirmer", () => {
+  it("accepts a code only after the same code is read twice in a row", () => {
+    const confirm = createScanConfirmer();
+    expect(confirm.push("3017620422003")).toBeNull();
+    expect(confirm.push("3017620422003")).toBe("3017620422003");
+  });
+
+  it("starts over when a different code is read", () => {
+    const confirm = createScanConfirmer();
+    expect(confirm.push("3017620422003")).toBeNull();
+    expect(confirm.push("0036000291452")).toBeNull();
+    expect(confirm.push("3017620422003")).toBeNull();
+    expect(confirm.push("3017620422003")).toBe("3017620422003");
+  });
+
+  it("ignores empty frames and can be reset", () => {
+    const confirm = createScanConfirmer();
+    expect(confirm.push("96385074")).toBeNull();
+    expect(confirm.push(null)).toBeNull();
+    expect(confirm.push("96385074")).toBe("96385074");
+    confirm.reset();
+    expect(confirm.push("96385074")).toBeNull();
   });
 });

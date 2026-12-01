@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
+import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
 
 const nextConfig: NextConfig = {
-  /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
   images: {
@@ -19,4 +19,22 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+// Phone testing through a Cloudflare quick tunnel (https://<random>.trycloudflare.com
+// → localhost:3000). DEVELOPMENT SERVER ONLY: `next build` / production never
+// get these, so nothing is loosened there.
+// - allowedDevOrigins: lets the tunnel load dev assets and hot reload.
+// - serverActions.allowedOrigins: accepts Server Actions posted from the
+//   tunnel's origin if the forwarded host differs from it.
+const TUNNEL_HOSTS = ["*.trycloudflare.com"];
+
+export default function config(phase: string): NextConfig {
+  if (phase !== PHASE_DEVELOPMENT_SERVER) return nextConfig;
+  return {
+    ...nextConfig,
+    allowedDevOrigins: TUNNEL_HOSTS,
+    experimental: {
+      ...nextConfig.experimental,
+      serverActions: { allowedOrigins: TUNNEL_HOSTS },
+    },
+  };
+}

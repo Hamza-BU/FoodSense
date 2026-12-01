@@ -1,7 +1,8 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { Camera, Search } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import {
   BarcodeLookupFlow,
@@ -12,19 +13,34 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { classifyCode } from "@/lib/barcode";
 
+// Client-only and loaded on demand, so the scanner (and its barcode library)
+// never ships with other pages.
+const BarcodeScanner = dynamic(
+  () => import("@/components/barcode-scanner").then((m) => m.BarcodeScanner),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="aspect-[4/3] w-full animate-pulse rounded-xl bg-muted" aria-hidden="true" />
+    ),
+  },
+);
+
 /**
- * /add/barcode: get a barcode (typed for now; the camera comes next), then
- * hand it to BarcodeLookupFlow, which looks it up and shows the add form.
+ * /add/barcode: get a code from the camera or the keyboard, then hand it to
+ * BarcodeLookupFlow, which looks it up and shows the prefilled add form.
  */
 export function BarcodeAdd({ formData }: { formData: BarcodeFormData }) {
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
-  // The barcode being looked up, plus a counter so looking up the same code
+  // The code being looked up, plus a counter so looking up the same code
   // again starts a fresh lookup.
-  const [lookup, setLookup] = useState<{ code: string; n: number } | null>(null);
+  // startedAt: when the code was scanned or submitted (dev timing: scan → saved).
+  const [lookup, setLookup] = useState<{ code: string; n: number; startedAt: number } | null>(
+    null,
+  );
+  const resultRef = useRef<HTMLDivElement>(null);
 
-  // The single entry point for a barcode: the typed input calls it now, and
-  // the camera scanner will call it too.
+  // The single entry point for a code, from the camera or the typed input.
   const startLookup = (code: string) => {
     const classified = classifyCode(code);
     if (classified.kind === "invalid") {
@@ -36,8 +52,11 @@ export function BarcodeAdd({ formData }: { formData: BarcodeFormData }) {
       classified.kind === "plu"
         ? `${classified.organic ? "9" : ""}${classified.code}`
         : classified.barcode;
+    const startedAt = performance.now();
     setError(null);
-    setLookup((prev) => ({ code: canonical, n: (prev?.n ?? 0) + 1 }));
+    setLookup((prev) => ({ code: canonical, n: (prev?.n ?? 0) + 1, startedAt }));
+    // Bring the result (product + form) into view.
+    requestAnimationFrame(() => resultRef.current?.scrollIntoView({ block: "start" }));
   };
 
   const reset = () => {
@@ -48,13 +67,19 @@ export function BarcodeAdd({ formData }: { formData: BarcodeFormData }) {
 
   return (
     <div className="space-y-5">
-      {/* ── CAMERA SCANNER GOES HERE (next step) ─────────────────────────
-          Render the camera scanner in this slot and call
-          startLookup(scannedCode) when it reads a barcode. */}
-      <div className="flex items-center gap-3 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
-        <Camera className="size-5 shrink-0" aria-hidden="true" />
-        Camera scanning is coming soon. For now, type the code below.
-      </div>
+      {lookup ? (
+        <Button
+          variant="outline"
+          className="h-11 w-full gap-2 text-base"
+          onClick={reset}
+        >
+          <Camera className="size-5" aria-hidden="true" />
+          Scan another
+        </Button>
+      ) : (
+        // Unmounted (camera stopped) as soon as a code is found.
+        <BarcodeScanner onDetected={startLookup} />
+      )}
 
       <form
         className="space-y-2"
@@ -64,7 +89,7 @@ export function BarcodeAdd({ formData }: { formData: BarcodeFormData }) {
           startLookup(text);
         }}
       >
-        <Label htmlFor="barcode">Barcode or produce code</Label>
+        <Label htmlFor="barcode">Or type a barcode or produce code</Label>
         <p id="barcode-hint" className="text-sm text-muted-foreground">
           The numbers under the barcode, or the number on the fruit sticker (e.g. 4011).
         </p>
@@ -96,14 +121,17 @@ export function BarcodeAdd({ formData }: { formData: BarcodeFormData }) {
         )}
       </form>
 
-      {lookup && (
-        <BarcodeLookupFlow
-          key={`${lookup.code}-${lookup.n}`}
-          barcode={lookup.code}
-          onScanAnother={reset}
-          formData={formData}
-        />
-      )}
+      <div ref={resultRef} className="scroll-mt-16">
+        {lookup && (
+          <BarcodeLookupFlow
+            key={`${lookup.code}-${lookup.n}`}
+            barcode={lookup.code}
+            onScanAnother={reset}
+            formData={formData}
+            startedAt={lookup.startedAt}
+          />
+        )}
+      </div>
     </div>
   );
 }

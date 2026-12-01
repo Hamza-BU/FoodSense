@@ -4,11 +4,22 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 
 import { db } from "@/db";
-import { categories, type Product, type StorageLocation } from "@/db/schema";
+import {
+  categories,
+  shelfLifeRules,
+  type Product,
+  type StorageLocation,
+} from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import { classifyCode, organicName } from "@/lib/barcode";
-import { addDays, isCalendarDate, predictExpiryDate, today } from "@/lib/expiry";
-import { getShelfLifeDays } from "@/lib/expiry-server";
+import {
+  addDays,
+  isCalendarDate,
+  predictExpiryDate,
+  resolveShelfLifeDays,
+  today,
+  type CategoryShelfLife,
+} from "@/lib/expiry";
 import { requireActiveHousehold } from "@/lib/household";
 import { fetchOffProduct } from "@/lib/open-food-facts";
 import { getPluCode } from "@/lib/plu";
@@ -71,9 +82,8 @@ export async function lookupBarcode(raw: {
   code: string;
   today: string;
 }): Promise<BarcodeLookupResult> {
-  // Logged in, with an active household (redirects otherwise).
+  // Logged in (redirects otherwise).
   await requireUser();
-  await requireActiveHousehold();
 
   const parsed = inputSchema.safeParse(raw);
   if (!parsed.success) return { status: "invalid", error: "Enter a barcode." };
@@ -81,11 +91,16 @@ export async function lookupBarcode(raw: {
   const classified = classifyCode(parsed.data.code);
   if (classified.kind === "invalid") return { status: "invalid", error: classified.error };
   if (classified.kind === "plu") {
+    await requireActiveHousehold();
     return lookupPlu(classified.code, classified.organic, parsed.data.today);
   }
   const { barcode } = classified;
 
-  let product = await getProduct(barcode);
+  // Speed: the household check and the cache read run in parallel (nothing
+  // is returned unless the check passes). A cached product then needs just
+  // one more query for its suggestion: about 3 round trips in all.
+  const [, cached] = await Promise.all([requireActiveHousehold(), getProduct(barcode)]);
+  let product = cached;
 
   if (!product || (product.lookupStatus === "not_found" && !isFreshNotFound(product))) {
     const off = await fetchOffProduct(barcode);
@@ -140,15 +155,24 @@ async function suggestionFor(
     return { categorySlug: null, location: locationOverride, predictedExpiryDate: null };
   }
 
-  const [category] = await db
-    .select({ defaultLocation: categories.defaultLocation })
+  // One query: the category's default location plus all its shelf-life rules.
+  const rows = await db
+    .select({
+      defaultLocation: categories.defaultLocation,
+      ruleLocation: shelfLifeRules.location,
+      ruleDays: shelfLifeRules.days,
+    })
     .from(categories)
-    .where(eq(categories.slug, categorySlug))
-    .limit(1);
-  if (!category) return { categorySlug: null, location: null, predictedExpiryDate: null };
+    .leftJoin(shelfLifeRules, eq(shelfLifeRules.categorySlug, categories.slug))
+    .where(eq(categories.slug, categorySlug));
+  if (rows.length === 0) return { categorySlug: null, location: null, predictedExpiryDate: null };
 
-  const location = locationOverride ?? category.defaultLocation;
-  const days = await getShelfLifeDays(categorySlug, location);
+  const rules: CategoryShelfLife = {};
+  for (const r of rows) if (r.ruleLocation && r.ruleDays !== null) rules[r.ruleLocation] = r.ruleDays;
+
+  const location = locationOverride ?? rows[0].defaultLocation;
+  // Same resolver the server's add action uses (via getShelfLifeDays).
+  const { days } = resolveShelfLifeDays({ categorySlug, location, rules });
   const { expiryDate } = predictExpiryDate({ purchaseDate, days });
   return { categorySlug, location, predictedExpiryDate: expiryDate };
 }
