@@ -18,7 +18,8 @@ export const config = {
      * - image files (svg, png, jpg, jpeg, gif, webp, ico, avif)
      * - api/inngest: called by Inngest (signed requests, no user session), so
      *   it must never be redirected or have auth cookies refreshed
+     * - sw.js and manifest.webmanifest: public PWA files, no session needed
      */
-    "/((?!api/inngest|_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|avif)$).*)",
+    "/((?!api/inngest|_next/static|_next/image|favicon.ico|sw\\.js|manifest\\.webmanifest|sitemap.xml|robots.txt|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|avif)$).*)",
   ],
 };

@@ -6,7 +6,7 @@ import { getCurrentUser } from "@/lib/auth";
 
 export default function Home() {
   return (
-    <main className="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
+    <main className="flex flex-1 flex-col items-center justify-center px-6 pt-[calc(4rem+env(safe-area-inset-top))] pb-[calc(4rem+env(safe-area-inset-bottom))] text-center">
       <h1 className="text-4xl font-bold tracking-tight sm:text-5xl">
         FoodSense
       </h1>

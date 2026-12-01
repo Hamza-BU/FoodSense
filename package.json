@@ -13,7 +13,8 @@
     "test": "vitest run",
     "db:seed": "tsx src/db/seed.ts",
     "db:remap-products": "tsx src/db/remap-products.ts",
-    "inngest:dev": "npx --yes inngest-cli@latest dev --no-discovery -u http://localhost:3000/api/inngest"
+    "inngest:dev": "npx --yes inngest-cli@latest dev --no-discovery -u http://localhost:3000/api/inngest",
+    "icons": "node scripts/generate-icons.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -45,6 +46,7 @@
     "drizzle-kit": "^0.31.11",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "sharp": "^0.35.6",
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.15",
     "typescript": "^5",

@@ -39,6 +39,7 @@ npm run lint    # run ESLint
 npm run start   # serve the production build (run `npm run build` first)
 npm test        # run unit tests once (Vitest)
 npm run inngest:dev  # local Inngest dev server (UI at http://localhost:8288), pointed at /api/inngest
+npm run icons   # regenerate the app icons from assets/icon.svg (commit the output)
 ```
 
 ## Project structure
@@ -83,6 +84,8 @@ npm run inngest:dev  # local Inngest dev server (UI at http://localhost:8288), p
 - `src/inngest/client.ts`: the Inngest client. `src/inngest/functions/`: background functions (listed in `index.ts`). `src/app/api/inngest/route.ts`: serves them.
 - `src/lib/digest.ts`: pure digest logic (timezones, notify hour, payload, message text). `src/lib/digest-server.ts` (server-only): finding due users, creating digests, `deliverDigest()`, `getLatestDigest()`.
 - `src/components/timezone-sync.tsx` + `src/lib/profile-actions.ts` (`saveTimezone`): saves the browser's timezone to the profile.
+- PWA: `src/app/manifest.ts`, `public/sw.js`, `src/app/offline/`, `src/components/service-worker-registrar.tsx`, `src/components/install-app.tsx` + `src/lib/pwa-install.ts`, `src/lib/brand.ts` (name, theme colour). Icons: `assets/icon.svg` → `scripts/generate-icons.mjs`.
+- `src/hooks/use-local-storage-flag.ts`: a per-device true/false flag (banner dismissals).
 - `src/db/seed.ts`: seeds categories and shelf-life rules (`npm run db:seed`).
 - Unit tests live next to the code as `*.test.ts` (Vitest; config in `vitest.config.mts`).
 
@@ -280,6 +283,24 @@ Rules for item data:
 - **Delivery**: `deliverDigest()` only logs for now (`[FoodSense] expiry digest for user … : 3 items expire soon: Milk, Spinach and 1 more`). The text comes from `buildDigestMessage()` (pure, `src/lib/digest.ts`): up to two names, soonest first across all households, then "and N more". Push and email must reuse it and set `sent_push_at` / `sent_email_at`. Digests are created whatever `notify_push` / `notify_email` say (the in-app banner uses them); the channels will check those flags.
 - **In-app banner**: `/inventory` loads the user's latest digest (`getLatestDigest()`), and `DigestBanner` (`src/app/(app)/inventory/digest-banner.tsx`) shows "3 items expire soon. Use them first!" only when its `local_date` is the device's today (`useToday()`). Tapping it switches to the Expiring soon view (all locations, no search); the X dismisses it on this device (localStorage, per digest id).
 - Tests: `src/lib/digest.test.ts` (notify hour across timezones and DST, local today/tomorrow, payload grouping, messages).
+
+## PWA (installable app)
+
+- **Manifest**: `src/app/manifest.ts` → `/manifest.webmanifest`. `start_url` `/inventory`, `display` standalone, white background, `theme_color` = `THEME_COLOR` (`src/lib/brand.ts`, the hex of `--primary`; keep them in sync).
+- **Icons**: edit `assets/icon.svg` (green leaf on white), then `npm run icons` (sharp, `scripts/generate-icons.mjs`) and commit the output: `public/icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png` (art scaled into the 80% safe zone), and the Next file-convention icons `src/app/apple-icon.png` (180×180, becomes `<link rel="apple-touch-icon">`), `src/app/icon.svg`, `src/app/favicon.ico`. PNGs inside the `.ico` must be RGBA or the build fails. After changing icons, bump `VERSION` in `sw.js` (they're cached cache-first).
+- **iPhone**: root layout `metadata.appleWebApp` (capable, title, `statusBarStyle: "default"`: a normal status bar, so nothing is drawn under the clock or notch) and `viewport.themeColor`. `viewportFit: "cover"` is on, so **every fixed/sticky bar and full-height shell pads itself with `env(safe-area-inset-*)`**: the header (top), tab bar, bottom sheets, floating "+" and the sticky form bar (bottom), the centered shell and landing page (both). Do the same for any new fixed UI.
+- **Install prompt** (`src/components/install-app.tsx`): `src/lib/pwa-install.ts` catches `beforeinstallprompt` as soon as the client bundle loads (and stops the browser's own infobar). `InstallAppButton` is in the household Sheet; `InstallBanner` is on `/inventory`, dismissible, remembered in localStorage (`foodsense:install-banner-dismissed`). Android/Chrome/Edge get an Install button; iPhone/iPad get "Tap the Share button, then 'Add to Home Screen'". Nothing shows when installed (`display-mode: standalone` or iOS `navigator.standalone`) or when the browser can't install.
+
+### Service worker (`public/sw.js`)
+
+- **Production only.** `ServiceWorkerRegistrar` (root layout) registers it only when `NODE_ENV === "production"`; under `npm run dev` it unregisters any leftover worker instead. **To test it: `npm run build` then `npm start`** (localhost counts as secure; a phone needs HTTPS, e.g. a tunnel or a Vercel preview).
+- Served with `Cache-Control: no-cache, no-store, must-revalidate` (`next.config.ts` `headers()`), so a new version is picked up on the next visit. It's at the root, so its scope is `/` without `Service-Worker-Allowed`. The proxy matcher skips `sw.js` and `manifest.webmanifest`.
+- **Caches**: names are `foodsense-<kind>-<VERSION>`; `activate` deletes every `foodsense-*` cache that isn't current. Bump `VERSION` to roll out a cache change.
+  - Static assets (`/_next/static/*`, `/icons/*`, favicon/app icons, font files): **cache-first**. Only same-origin 200s are stored; the static cache is trimmed to the newest 300 entries.
+  - Page navigations: **network-first, but pages are never stored**. If the network fails, the pre-cached `/offline` page is shown. `/offline` (and the CSS/JS/fonts in its HTML) is cached on install, fetched without cookies. It must stay static with no personal data.
+- **RULE: never cache personal data.** The worker doesn't touch (no `respondWith`, so the browser handles them normally): non-GET requests (server actions are POSTs), other origins (**Supabase**, Open Food Facts), `/api/*` (**including `/api/inngest`**), `/auth/*`, requests with a `Next-Action` header (server actions), and RSC requests (`RSC` header or `?_rsc`, the client router's page data). Don't add a cache rule for anything that can hold user or household data. When in doubt, don't cache.
+- **Updates**: a new worker installs and **waits** (no automatic `skipWaiting`). The registrar shows a "A new version is available" toast with a Reload button, which posts `SKIP_WAITING`; on `controllerchange` the page reloads. It also calls `registration.update()` whenever the app comes back to the foreground.
+- **Push**: the marked "PUSH NOTIFICATIONS" section at the bottom of `sw.js` is where the `push` / `notificationclick` handlers go.
 
 ## Next.js version note
 

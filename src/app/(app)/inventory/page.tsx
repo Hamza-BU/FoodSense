@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Plus } from "lucide-react";
 import { Suspense } from "react";
 
+import { InstallBanner } from "@/components/install-app";
 import { requireUser } from "@/lib/auth";
 import { getLatestDigest } from "@/lib/digest-server";
 import { requireActiveHousehold } from "@/lib/household";
@@ -24,6 +25,7 @@ export default function InventoryPage({ searchParams }: PageProps<"/inventory">)
   return (
     <div className="space-y-2">
       <h1 className="text-2xl font-bold tracking-tight">Inventory</h1>
+      <InstallBanner />
       {/* searchParams is request data: read it inside the boundary (Cache Components). */}
       <Suspense fallback={<InventoryListSkeleton />}>
         <InventoryContent searchParams={searchParams} />

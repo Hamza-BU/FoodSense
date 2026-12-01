@@ -1,8 +1,8 @@
 "use client";
 
 import { BellRing, ChevronRight, X } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
 
+import { useLocalStorageFlag } from "@/hooks/use-local-storage-flag";
 import { useToday } from "@/hooks/use-today";
 import { digestBannerText } from "@/lib/digest";
 import type { CalendarDate } from "@/lib/expiry";
@@ -14,33 +14,6 @@ import type { CalendarDate } from "@/lib/expiry";
 export type BannerDigest = { id: string; localDate: CalendarDate; itemCount: number };
 
 const STORAGE_PREFIX = "foodsense:digest-dismissed:";
-const listeners = new Set<() => void>();
-
-function subscribe(onChange: () => void) {
-  listeners.add(onChange);
-  window.addEventListener("storage", onChange);
-  return () => {
-    listeners.delete(onChange);
-    window.removeEventListener("storage", onChange);
-  };
-}
-
-function readDismissed(id: string): boolean {
-  try {
-    return window.localStorage.getItem(STORAGE_PREFIX + id) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function storeDismissed(id: string) {
-  try {
-    window.localStorage.setItem(STORAGE_PREFIX + id, "1");
-  } catch {
-    // Storage blocked (private mode): it stays hidden until the page reloads.
-  }
-  listeners.forEach((listener) => listener());
-}
 
 export function DigestBanner({
   digest,
@@ -51,15 +24,10 @@ export function DigestBanner({
   onShow?: () => void;
 }) {
   const today = useToday();
-  const [hidden, setHidden] = useState(false);
-  const dismissed = useSyncExternalStore(
-    subscribe,
-    () => readDismissed(digest.id),
-    // Hidden on the server and during hydration: no flash before the check.
-    () => true,
-  );
+  // Hidden on the server and during hydration: no flash before the check.
+  const [dismissed, dismiss] = useLocalStorageFlag(STORAGE_PREFIX + digest.id, true);
 
-  if (hidden || dismissed || today !== digest.localDate) return null;
+  if (dismissed || today !== digest.localDate) return null;
 
   const text = digestBannerText(digest.itemCount);
 
@@ -87,10 +55,7 @@ export function DigestBanner({
       <button
         type="button"
         aria-label="Dismiss"
-        onClick={() => {
-          setHidden(true);
-          storeDismissed(digest.id);
-        }}
+        onClick={dismiss}
         className="flex size-11 shrink-0 items-center justify-center rounded-lg focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
       >
         <X className="size-4" aria-hidden="true" />

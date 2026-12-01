@@ -18,6 +18,7 @@ import type { HouseholdRole } from "@/db/schema";
 import { switchHousehold } from "@/lib/household-actions";
 import { cn } from "@/lib/utils";
 
+import { InstallAppButton } from "./install-app";
 import { LogOutButton } from "./log-out-button";
 
 type Props = {
@@ -139,6 +140,11 @@ export function HouseholdSwitcher({
             <Plus className="size-4 text-muted-foreground" aria-hidden="true" />
             Create or join another household
           </Link>
+        </div>
+
+        {/* Renders nothing when installed or not installable. */}
+        <div className="px-4 empty:hidden">
+          <InstallAppButton />
         </div>
 
         <div className="border-t px-4 pt-3">

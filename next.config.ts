@@ -9,6 +9,22 @@ const nextConfig: NextConfig = {
     // src/lib/open-food-facts.ts drops image URLs from anywhere else.
     remotePatterns: [{ protocol: "https", hostname: "images.openfoodfacts.org" }],
   },
+  // The service worker (public/sw.js). no-cache so browsers always check for
+  // a new version (updates roll out on the next visit). It lives at the site
+  // root, so its default scope is already "/" and Service-Worker-Allowed
+  // isn't needed.
+  async headers() {
+    return [
+      {
+        source: "/sw.js",
+        headers: [
+          { key: "Content-Type", value: "application/javascript; charset=utf-8" },
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+          { key: "Content-Security-Policy", value: "default-src 'self'; script-src 'self'" },
+        ],
+      },
+    ];
+  },
   turbopack: {
     rules: {
       "*.css": {
