@@ -12,6 +12,7 @@ const PROTECTED_PREFIXES = [
   "/recipes",
   "/insights",
   "/household",
+  "/settings",
   "/onboarding",
 ];
 // Pages only for logged-out visitors.

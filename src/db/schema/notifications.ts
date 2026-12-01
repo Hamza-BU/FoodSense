@@ -1,8 +1,10 @@
 import {
   date,
+  index,
   integer,
   jsonb,
   pgTable,
+  text,
   timestamp,
   unique,
   uuid,
@@ -41,6 +43,35 @@ export const notificationDigests = pgTable(
     unique("notification_digests_user_local_date_unique").on(table.userId, table.localDate),
   ],
 ).enableRLS();
+
+// One row per browser/device that turned on push (Web Push API). Written by
+// subscribePush / unsubscribePush (src/lib/push-actions.ts); read by
+// deliverDigest (src/lib/digest-server.ts), which deletes rows the push
+// service reports as gone (404/410). The endpoint is unique: if another user
+// signs in on the same browser and subscribes, the row moves to them.
+// RLS is on, with no policies yet (server code bypasses RLS).
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    // The push service URL for this browser. Acts as the subscription's identity.
+    endpoint: text("endpoint").notNull().unique(),
+    // Encryption keys from PushSubscription.toJSON().keys.
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    userAgent: text("user_agent"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    // Last time a push was sent to it successfully. Null = never.
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  },
+  (table) => [index("push_subscriptions_user_id_idx").on(table.userId)],
+).enableRLS();
+
+export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;
+export type NewPushSubscriptionRow = typeof pushSubscriptions.$inferInsert;
 
 export type NotificationDigest = typeof notificationDigests.$inferSelect;
 export type NewNotificationDigest = typeof notificationDigests.$inferInsert;

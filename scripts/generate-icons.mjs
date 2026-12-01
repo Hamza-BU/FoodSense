@@ -10,6 +10,8 @@
 //   src/app/apple-icon.png              180×180 apple-touch-icon (Next file convention)
 //   src/app/icon.svg                    SVG favicon for modern browsers (Next file convention)
 //   src/app/favicon.ico                 16/32/48 px favicon (PNG-in-ICO)
+//   public/icons/badge-96.png           notification badge (from assets/badge.svg):
+//                                       white silhouette on transparent
 
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -24,6 +26,7 @@ const BACKGROUND = "#ffffff";
 const MASKABLE_ART_SCALE = 0.75;
 
 const svg = await readFile(source);
+const badgeSvg = await readFile(resolve(root, "assets/badge.svg"));
 
 /** The SVG rendered as a square PNG buffer. */
 function render(size) {
@@ -80,6 +83,14 @@ function ico(images) {
   return Buffer.concat([header, ...entries, ...images.map((i) => i.data)]);
 }
 
+/** The badge keeps its transparency (Android only uses its alpha channel). */
+function renderBadge(size) {
+  return sharp(badgeSvg, { density: Math.ceil((72 * size) / 512) * 2 })
+    .resize(size, size)
+    .png({ compressionLevel: 9 })
+    .toBuffer();
+}
+
 console.log("Generating icons from assets/icon.svg:");
 await write("public/icons/icon-192.png", await render(192));
 await write("public/icons/icon-512.png", await render(512));
@@ -91,3 +102,4 @@ const favicons = await Promise.all(
   [16, 32, 48].map(async (size) => ({ size, data: await render(size) })),
 );
 await write("src/app/favicon.ico", ico(favicons));
+await write("public/icons/badge-96.png", await renderBadge(96));

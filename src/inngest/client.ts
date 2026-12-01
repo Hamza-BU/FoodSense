@@ -4,9 +4,11 @@ import { Inngest } from "inngest";
 // from /api/inngest (src/app/api/inngest/route.ts).
 //
 // `npm run dev` talks to the local Inngest dev server (`npm run inngest:dev`)
-// and needs no keys. Everywhere else (production) the SDK runs in cloud mode
-// and reads INNGEST_EVENT_KEY / INNGEST_SIGNING_KEY from the environment.
+// and needs no keys. Everywhere else the SDK decides from the environment:
+// cloud mode with INNGEST_EVENT_KEY / INNGEST_SIGNING_KEY (production), or the
+// dev server when INNGEST_DEV=1 is set (e.g. testing push with `npm start`).
 export const inngest = new Inngest({
   id: "foodsense",
-  isDev: process.env.NODE_ENV === "development",
+  // Leave it undefined outside `next dev` so INNGEST_DEV can decide.
+  isDev: process.env.NODE_ENV === "development" ? true : undefined,
 });

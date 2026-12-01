@@ -12,13 +12,14 @@ import {
   type NotificationDigest,
 } from "@/db/schema";
 import {
-  buildDigestMessage,
   buildDigestPayload,
   digestItemCount,
   localHour,
   localTodayAndTomorrow,
 } from "@/lib/digest";
 import type { CalendarDate } from "@/lib/expiry";
+import { buildDigestPushPayload, shouldSendPush } from "@/lib/push";
+import { countPushSubscriptions, getVapidDetails, sendPushToUser } from "@/lib/push-server";
 
 // Database side of the daily expiry digest. Used by the Inngest job
 // (src/inngest/functions/expiry-check.ts) and the /inventory banner.
@@ -116,14 +117,46 @@ export async function createDailyDigest(
 }
 
 /**
- * Sends a digest to the user. For now it only logs what it WOULD send; push
- * (sent_push_at) and email (sent_email_at) come later and must use
- * buildDigestMessage() so every channel says the same thing.
+ * Sends a digest to the user. Only ever called by the job right after it
+ * created the digest row (that's the one-per-day guarantee), so this sends
+ * at most once per user per day.
+ *
+ * Push: skipped if the user turned push off (notify_push) or has no
+ * subscribed devices; otherwise sent to ALL their devices (sendPushToUser
+ * deletes subscriptions that are gone and logs other errors without
+ * throwing). sent_push_at is set when at least one device accepted it.
+ * Email comes later (sent_email_at).
  */
 export async function deliverDigest(digest: NotificationDigest): Promise<void> {
-  const message = buildDigestMessage(digest.payload);
+  const [profile] = await db
+    .select({ notifyPush: profiles.notifyPush })
+    .from(profiles)
+    .where(eq(profiles.id, digest.userId))
+    .limit(1);
+  if (!profile) return;
+
+  const decision = shouldSendPush({
+    notifyPush: profile.notifyPush,
+    subscriptionCount: await countPushSubscriptions(digest.userId),
+  });
+  if (!decision.send) return;
+
+  if (!getVapidDetails()) {
+    console.warn("[FoodSense] expiry digest push skipped: VAPID keys aren't set");
+    return;
+  }
+
+  const payload = buildDigestPushPayload(digest);
+  const result = await sendPushToUser(digest.userId, payload);
+  if (result.sent > 0) {
+    await db
+      .update(notificationDigests)
+      .set({ sentPushAt: new Date() })
+      .where(eq(notificationDigests.id, digest.id));
+  }
   console.log(
-    `[FoodSense] expiry digest for user ${digest.userId} (${digest.localDate}): ${message}`,
+    `[FoodSense] expiry digest push for user ${digest.userId} (${digest.localDate}): ` +
+      `"${payload.body}" → sent ${result.sent}, removed ${result.removed}, failed ${result.failed}`,
   );
 }
 

@@ -45,12 +45,12 @@ if (typeof window !== "undefined") {
 
 const STANDALONE_QUERY = "(display-mode: standalone)";
 
-function isStandalone(): boolean {
+export function isStandalone(): boolean {
   const iosStandalone = (navigator as Navigator & { standalone?: boolean }).standalone === true;
   return iosStandalone || window.matchMedia(STANDALONE_QUERY).matches;
 }
 
-function isIos(): boolean {
+export function isIos(): boolean {
   const ua = navigator.userAgent;
   // iPadOS reports itself as a Mac; touch support gives it away.
   return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);

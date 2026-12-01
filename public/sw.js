@@ -158,13 +158,75 @@ async function trimCache(cache, maxEntries) {
 }
 
 // ---------------------------------------------------------------------------
-// PUSH NOTIFICATIONS (next step)
+// PUSH NOTIFICATIONS
 //
-// Add the "push" and "notificationclick" handlers here, e.g.:
-//
-//   self.addEventListener("push", (event) => { ... showNotification(...) ... });
-//   self.addEventListener("notificationclick", (event) => { ... open /inventory ... });
-//
-// The text must come from buildDigestMessage() (src/lib/digest.ts), sent in
-// the push payload by the server. Don't cache anything from push payloads.
+// The server (src/lib/push-server.ts) sends JSON built by
+// buildDigestPushPayload() / buildTestPushPayload() in src/lib/push.ts:
+//   { title, body, url, tag }
+// Keep this in sync with the PushPayload type there. Nothing from a push is
+// cached.
+
+const DEFAULT_NOTIFICATION_URL = "/inventory?view=expiring";
+const DEFAULT_NOTIFICATION_TAG = "expiry-digest";
+
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = { body: event.data ? event.data.text() : "" };
+  }
+
+  const title = typeof data.title === "string" && data.title ? data.title : "FoodSense";
+  const body =
+    typeof data.body === "string" && data.body ? data.body : "Some of your food expires soon.";
+  const tag = typeof data.tag === "string" && data.tag ? data.tag : DEFAULT_NOTIFICATION_TAG;
+
+  // Every push must show a notification (userVisibleOnly; iPhone revokes the
+  // subscription otherwise).
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: "/icons/icon-192.png",
+      badge: "/icons/badge-96.png",
+      // Same tag: a newer alert replaces the older one instead of stacking.
+      tag,
+      // ...and still buzzes when it replaces one.
+      renotify: true,
+      data: { url: sameOriginPath(data.url) },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  const url = new URL(sameOriginPath(data.url), self.location.origin).href;
+
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const existing = windows.find((client) => new URL(client.url).origin === self.location.origin);
+      if (existing) {
+        const focused = await existing.focus();
+        try {
+          await (focused || existing).navigate(url);
+        } catch {
+          // navigate() only works on windows this worker controls; the focused
+          // window is still better than opening a duplicate.
+        }
+        return;
+      }
+      await self.clients.openWindow(url);
+    })(),
+  );
+});
+
+/** Only a path on this site ("/…", not "//…"); anything else → the expiring view. */
+function sameOriginPath(value) {
+  if (typeof value === "string" && value.startsWith("/") && !value.startsWith("//") && !value.includes("\\")) {
+    return value;
+  }
+  return DEFAULT_NOTIFICATION_URL;
+}
 // ---------------------------------------------------------------------------

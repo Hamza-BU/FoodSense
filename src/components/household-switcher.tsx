@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronDown, Home, Loader2, Plus, Settings } from "lucide-react";
+import { Bell, Check, ChevronDown, Home, Loader2, Plus, Settings } from "lucide-react";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
@@ -131,6 +131,14 @@ export function HouseholdSwitcher({
           >
             <Settings className="size-4 text-muted-foreground" aria-hidden="true" />
             Household settings
+          </Link>
+          <Link
+            href="/settings"
+            onClick={() => setOpen(false)}
+            className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium hover:bg-muted"
+          >
+            <Bell className="size-4 text-muted-foreground" aria-hidden="true" />
+            Settings and alerts
           </Link>
           <Link
             href="/onboarding"

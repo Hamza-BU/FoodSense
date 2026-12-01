@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Notification badge (Android status bar): the leaf as a white silhouette
+       on transparent, midrib cut out. Only the alpha channel is used.
+       Same shapes as assets/icon.svg. -->
+  <defs>
+    <mask id="midrib" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect x="-64" y="-64" width="640" height="640" fill="#ffffff"/>
+      <path d="M168 344 C232 280 288 216 352 160" fill="none" stroke="#000000" stroke-width="28" stroke-linecap="round"/>
+    </mask>
+  </defs>
+  <g transform="translate(8 -8)">
+    <g mask="url(#midrib)">
+      <path d="M150 362 L100 412" stroke="#ffffff" stroke-width="36" stroke-linecap="round"/>
+      <path d="M128 384 C128 224 224 128 400 112 C392 288 304 384 128 384 Z" fill="#ffffff"/>
+    </g>
+  </g>
+</svg>
