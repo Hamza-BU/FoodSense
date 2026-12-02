@@ -7,7 +7,13 @@ const nextConfig: NextConfig = {
   images: {
     // Product photos from Open Food Facts (barcode lookups). Only this host:
     // src/lib/open-food-facts.ts drops image URLs from anywhere else.
-    remotePatterns: [{ protocol: "https", hostname: "images.openfoodfacts.org" }],
+    // Recipe photos from Spoonacular: only these hosts (RECIPE_IMAGE_HOSTS in
+    // src/lib/recipes/spoonacular-parse.ts drops any other image URL).
+    remotePatterns: [
+      { protocol: "https", hostname: "images.openfoodfacts.org" },
+      { protocol: "https", hostname: "img.spoonacular.com" },
+      { protocol: "https", hostname: "spoonacular.com" },
+    ],
   },
   // The service worker (public/sw.js). no-cache so browsers always check for
   // a new version (updates roll out on the next visit). It lives at the site
