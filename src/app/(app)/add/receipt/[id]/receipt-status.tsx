@@ -1,27 +1,33 @@
 "use client";
 
 import Link from "next/link";
-import { AlertCircle, Loader2, ReceiptText } from "lucide-react";
+import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import { useEffect, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
-import { formatCalendarDate } from "@/lib/expiry";
 import { getReceiptStatus, retryReceipt } from "@/lib/receipt-actions";
-import { isReceiptSettled, type ReceiptLineView, type ReceiptView } from "@/lib/receipts";
-import { cn } from "@/lib/utils";
+import type { CategoryOption, ShelfLifeTable } from "@/lib/inventory";
+import { isReceiptSettled, STUCK_READING_MS, type ReceiptView } from "@/lib/receipts";
 
-import { formatQuantity } from "../../../inventory/format";
+import { ReceiptReview } from "./receipt-review";
 
 const POLL_MS = 1000;
-/** Lines below this confidence get a "check this" note. */
-const LOW_CONFIDENCE = 0.6;
+/** After this long, "Reading…" explains the wait. */
+const SLOW_AFTER_MS = 20_000;
 
 /**
  * Shows a receipt while it's being read (polling about once a second), then
- * its lines as a read-only preview. Reviewing and adding to the inventory is
- * the next step.
+ * the review screen (ReceiptReview), or what was added once confirmed.
  */
-export function ReceiptStatus({ initial }: { initial: ReceiptView }) {
+export function ReceiptStatus({
+  initial,
+  categories,
+  shelfLife,
+}: {
+  initial: ReceiptView;
+  categories: CategoryOption[];
+  shelfLife: ShelfLifeTable;
+}) {
   const [view, setView] = useState(initial);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, startRetry] = useTransition();
@@ -49,7 +55,25 @@ export function ReceiptStatus({ initial }: { initial: ReceiptView }) {
     };
   }, [settled, view.id]);
 
+  // Reading normally takes 5–10 s. If it's still going after 20 s, the AI
+  // service is probably busy and the job is retrying: say so, and offer a way out.
+  // After STUCK_READING_MS (the server's limit too), offer "Try again": the
+  // job may have been lost (e.g. sent while the job runner was down).
+  const [slow, setSlow] = useState(false);
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    if (settled) return;
+    const slowTimer = setTimeout(() => setSlow(true), SLOW_AFTER_MS);
+    const stuckTimer = setTimeout(() => setStuck(true), STUCK_READING_MS + 2_000);
+    return () => {
+      clearTimeout(slowTimer);
+      clearTimeout(stuckTimer);
+    };
+  }, [settled]);
+
   function tryAgain() {
+    setSlow(false);
+    setStuck(false);
     setRetryError(null);
     startRetry(async () => {
       const result = await retryReceipt({ receiptId: view.id });
@@ -66,7 +90,33 @@ export function ReceiptStatus({ initial }: { initial: ReceiptView }) {
       >
         <Loader2 className="size-8 animate-spin text-primary" aria-hidden="true" />
         <p className="mt-4 text-lg font-semibold">Reading your receipt…</p>
-        <p className="mt-1 text-sm text-muted-foreground">This usually takes a few seconds.</p>
+        {slow ? (
+          <>
+            <p className="mt-1 text-sm text-muted-foreground">
+              This is taking longer than usual. The reading service may be busy, so we&apos;re
+              trying again. You can leave this page; the receipt keeps reading.
+            </p>
+            <div className="mt-4 flex w-full max-w-xs flex-col gap-2">
+              {stuck && (
+                <Button className="h-11" onClick={tryAgain} disabled={retrying}>
+                  {retrying && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+                  Try again
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                className="h-11"
+                nativeButton={false}
+                render={<Link href="/add/manual" />}
+              >
+                Add manually instead
+              </Button>
+              {retryError && <p className="text-sm text-destructive">{retryError}</p>}
+            </div>
+          </>
+        ) : (
+          <p className="mt-1 text-sm text-muted-foreground">This usually takes a few seconds.</p>
+        )}
       </div>
     );
   }
@@ -102,7 +152,31 @@ export function ReceiptStatus({ initial }: { initial: ReceiptView }) {
     );
   }
 
-  return <ParsedReceipt view={view} />;
+  if (view.status === "confirmed") return <Confirmed view={view} />;
+
+  return (
+    <ReceiptReview
+      view={view}
+      categories={categories}
+      shelfLife={shelfLife}
+      onConfirmed={({ count, storeName }) =>
+        setView((current) => ({
+          ...current,
+          status: "confirmed",
+          storeName,
+          addedCount: count,
+          confirmedAt: new Date().toISOString(),
+        }))
+      }
+      onAlreadyConfirmed={() => {
+        void getReceiptStatus({ receiptId: view.id })
+          .then((next) => {
+            if (next) setView(next);
+          })
+          .catch(() => undefined);
+      }}
+    />
+  );
 }
 
 function Problem({ message, children }: { message: string; children: React.ReactNode }) {
@@ -118,73 +192,37 @@ function Problem({ message, children }: { message: string; children: React.React
   );
 }
 
-function formatPrice(cents: number): string {
-  return (cents / 100).toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
-
-function ParsedReceipt({ view }: { view: ReceiptView }) {
-  const foodCount = view.lines.filter((line) => line.isFood).length;
+function Confirmed({ view }: { view: ReceiptView }) {
+  const count = view.addedCount;
   return (
-    <div className="space-y-4 pb-24">
-      <div className="flex items-start gap-3 rounded-xl border bg-card p-4">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-          <ReceiptText className="size-5" aria-hidden="true" />
-        </span>
-        <div className="min-w-0">
-          <p className="truncate font-semibold">{view.storeName ?? "Unknown store"}</p>
-          <p className="text-sm text-muted-foreground">
-            {view.purchaseDate
-              ? formatCalendarDate(view.purchaseDate, { day: "numeric", month: "short", year: "numeric" })
-              : "Date not found"}
-            {" · "}
-            {foodCount} food {foodCount === 1 ? "item" : "items"}
+    <div className="space-y-4 rounded-xl border px-4 py-6 text-center" role="status">
+      <CheckCircle2 className="mx-auto size-10 text-primary" aria-hidden="true" />
+      <div>
+        <p className="text-lg font-semibold">
+          Added {count} {count === 1 ? "item" : "items"}
+          {view.storeName ? ` from ${view.storeName}` : ""}
+        </p>
+        {view.confirmedAt && (
+          <p className="mt-1 text-sm text-muted-foreground">
+            On {new Date(view.confirmedAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}.
+            The receipt photo is deleted once its items are added.
           </p>
-        </div>
+        )}
       </div>
-
-      <ul className="divide-y overflow-hidden rounded-xl border bg-card">
-        {view.lines.map((line) => (
-          <LineRow key={line.id} line={line} />
-        ))}
-      </ul>
-
-      {/* Sticky above the tab bar; the review/confirm screen comes next. */}
-      <div className="fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto max-w-md px-4">
-        <Button size="lg" className="h-12 w-full text-base shadow-lg" disabled>
-          Review &amp; add (next step)
+      <div className="flex flex-col gap-2">
+        <Button size="lg" className="h-12 text-base" nativeButton={false} render={<Link href="/inventory" />}>
+          Go to inventory
+        </Button>
+        <Button
+          size="lg"
+          variant="outline"
+          className="h-12 text-base"
+          nativeButton={false}
+          render={<Link href="/add/receipt" />}
+        >
+          Scan another receipt
         </Button>
       </div>
     </div>
-  );
-}
-
-function LineRow({ line }: { line: ReceiptLineView }) {
-  return (
-    <li className={cn("px-3 py-3", !line.isFood && "bg-muted/40 text-muted-foreground")}>
-      <p className="truncate font-mono text-xs text-muted-foreground">{line.rawText}</p>
-      <div className="mt-1 flex items-baseline justify-between gap-3">
-        <p className={cn("min-w-0 truncate font-medium", !line.isFood && "font-normal")}>
-          {line.name ?? <span className="italic">Unknown item</span>}
-        </p>
-        {line.priceCents !== null && (
-          <span className="shrink-0 text-sm tabular-nums">{formatPrice(line.priceCents)}</span>
-        )}
-      </div>
-      <p className="mt-0.5 text-sm text-muted-foreground">
-        {line.isFood ? (
-          <>
-            {formatQuantity(line.quantity, line.unit)} · {line.categoryName ?? "No category"}
-            {line.confidence < LOW_CONFIDENCE && (
-              <span className="ml-1.5 text-amber-700 dark:text-amber-400">· check this</span>
-            )}
-          </>
-        ) : (
-          "Not food"
-        )}
-      </p>
-    </li>
   );
 }

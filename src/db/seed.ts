@@ -347,7 +347,7 @@ async function main() {
     throw new Error("Missing DIRECT_URL (or DATABASE_URL). Set it in .env.local.");
   }
 
-  const client = postgres(url, { prepare: false, max: 1 });
+  const client = postgres(url, { prepare: false, max: 1, max_pipeline: 1 }); // max_pipeline: see src/db/index.ts
   const db = drizzle(client);
 
   try {

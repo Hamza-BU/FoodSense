@@ -6,6 +6,7 @@ import {
   changeFromBroadcast,
   DELETED_VERSION,
   describeChange,
+  summarizeChanges,
   liveListFrom,
   optimisticChange,
   parseItemBroadcast,
@@ -274,5 +275,31 @@ describe("describeChange", () => {
     expect(describeChange(update(before, row({ name: "Whole milk" })), "Sam")).toBe(
       "Sam edited Whole milk",
     );
+  });
+});
+
+describe("summarizeChanges", () => {
+  const added = (name: string, id: string) => insert(row({ id, name }));
+
+  it("reads like describeChange for a single change", () => {
+    expect(summarizeChanges([insert(row())], "Sam")).toEqual({ message: "Sam added Milk" });
+  });
+
+  it("turns a burst of adds (a receipt) into one toast", () => {
+    const changes = ["Milk", "Eggs", "Bread", "Bananas", "Yogurt"].map((name, i) => added(name, `id-${i}`));
+    expect(summarizeChanges(changes, "Sam")).toEqual({
+      message: "Sam added 5 items",
+      description: "Milk, Eggs, Bread and 2 more",
+    });
+  });
+
+  it("summarizes deletes and mixed changes", () => {
+    expect(summarizeChanges([remove(row({ id: "a" })), remove(row({ id: "b", name: "Eggs" }))], "Sam")).toEqual({
+      message: "Sam deleted 2 items",
+      description: "Milk, Eggs",
+    });
+    expect(
+      summarizeChanges([insert(row({ id: "a" })), update(row(), row({ status: "used" }))], "Sam").message,
+    ).toBe("Sam made 2 changes");
   });
 });

@@ -99,6 +99,20 @@
       "when": 1796171718877,
       "tag": "0013_receipts_storage",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796180283146,
+      "tag": "0014_receipt_review",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796226312026,
+      "tag": "0015_remember_location",
+      "breakpoints": true
     }
   ]
 }

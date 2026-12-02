@@ -7,6 +7,9 @@ import type { CalendarDate } from "@/lib/expiry";
 /** One of our categories, as the model sees it. */
 export type ReceiptCategory = { slug: string; name: string };
 
+/** A line this household corrected before, sent to the model as a hint. */
+export type ReceiptHint = { store: string; text: string; name: string; categorySlug: string | null };
+
 /** A receipt line after validation and normalization. */
 export type ParsedReceiptLine = {
   /** Order on the receipt, from 0. */
@@ -38,7 +41,9 @@ export type ReceiptParser = {
   model: string;
   /**
    * Reads a receipt photo. Returns the model's raw JSON (unvalidated: the
-   * caller runs normalizeReceipt). Throws ReceiptAiError for known failures.
+   * caller runs normalizeReceipt) and which model answered (a provider may
+   * fall back to another model when the first is overloaded). Throws
+   * ReceiptAiError for known failures.
    */
   readReceipt(input: {
     image: Uint8Array;
@@ -46,7 +51,7 @@ export type ReceiptParser = {
     prompt: string;
     /** JSON Schema for structured output (see receiptJsonSchema). */
     jsonSchema: Record<string, unknown>;
-  }): Promise<unknown>;
+  }): Promise<{ raw: unknown; model: string }>;
 };
 
 /**

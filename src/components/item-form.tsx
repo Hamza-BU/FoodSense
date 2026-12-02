@@ -39,7 +39,7 @@ import { cn } from "@/lib/utils";
 // (/inventory/[id]/edit). Expiry previews here use the same pure functions as
 // the server, but they're only previews: the server recomputes the expiry.
 
-const UNIT_LABELS: Record<ItemUnit, string> = {
+export const UNIT_LABELS: Record<ItemUnit, string> = {
   item: "item(s)",
   g: "g",
   kg: "kg",
@@ -609,7 +609,7 @@ function FormField({
  * (raw meat in the pantry). Doesn't block saving; offers a one-tap move to the
  * category's usual location.
  */
-function LocationWarning({
+export function LocationWarning({
   category,
   location,
   shelfLifeDays,

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 import { Suspense } from "react";
 
+import { FreshOnReturn } from "@/components/fresh-on-return";
 import { getHouseholdMembers, requireActiveHousehold } from "@/lib/household";
 import { getCategories, getShelfLifeTable } from "@/lib/inventory";
 
@@ -39,19 +40,22 @@ async function BarcodeLoader() {
     getHouseholdMembers(household.id),
   ]);
 
+  // Each visit starts fresh (no last-scanned product).
   return (
-    <BarcodeAdd
-      formData={{
-        householdId: household.id,
-        categories,
-        shelfLife,
-        members: members.map((m) => ({
-          id: m.userId,
-          name:
-            (m.displayName ?? "Unnamed member") +
-            (m.userId === household.userId ? " (you)" : ""),
-        })),
-      }}
-    />
+    <FreshOnReturn>
+      <BarcodeAdd
+        formData={{
+          householdId: household.id,
+          categories,
+          shelfLife,
+          members: members.map((m) => ({
+            id: m.userId,
+            name:
+              (m.displayName ?? "Unnamed member") +
+              (m.userId === household.userId ? " (you)" : ""),
+          })),
+        }}
+      />
+    </FreshOnReturn>
   );
 }

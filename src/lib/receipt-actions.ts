@@ -2,7 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, lt, or } from "drizzle-orm";
 import { z } from "zod";
 
 import { db } from "@/db";
@@ -14,6 +14,7 @@ import { requireActiveHousehold } from "@/lib/household";
 import {
   RECEIPTS_BUCKET,
   receiptFailureMessage,
+  STUCK_READING_MS,
   receiptStoragePath,
   type ReceiptView,
 } from "@/lib/receipts";
@@ -115,7 +116,11 @@ export async function finishReceiptUpload(raw: { receiptId: string }): Promise<R
   return sendForReading(receipt.id);
 }
 
-/** "Try again" on a failed receipt: reads the same photo again. */
+/**
+ * "Try again": reads the same photo again. For a failed receipt, or one stuck
+ * reading for over STUCK_READING_MS. If the old run does finish after all,
+ * only the first save counts (saveParsedReceipt needs status "processing").
+ */
 export async function retryReceipt(raw: { receiptId: string }): Promise<Result> {
   const user = await requireUser();
   const parsed = receiptRef.safeParse(raw);
@@ -123,14 +128,23 @@ export async function retryReceipt(raw: { receiptId: string }): Promise<Result> 
 
   const receipt = await getReceiptForUser(user.id, parsed.data.receiptId);
   if (!receipt) return { ok: false, error: "This receipt no longer exists." };
-  if (receipt.status !== "failed") return { ok: true };
 
+  const stuckBefore = new Date(Date.now() - STUCK_READING_MS);
+  const retryable = or(
+    eq(receipts.status, "failed"),
+    and(inArray(receipts.status, ["uploaded", "processing"]), lt(receipts.updatedAt, stuckBefore)),
+  );
   const updated = await db
     .update(receipts)
     .set({ status: "uploaded", error: null })
-    .where(and(eq(receipts.id, receipt.id), eq(receipts.status, "failed")))
+    .where(and(eq(receipts.id, receipt.id), retryable))
     .returning({ id: receipts.id });
-  if (updated.length === 0) return { ok: true };
+  if (updated.length === 0) {
+    // Already read, or still within its normal reading time.
+    return receipt.status === "parsed" || receipt.status === "confirmed"
+      ? { ok: true }
+      : { ok: false, error: "It's still being read. Give it a moment." };
+  }
 
   return sendForReading(receipt.id);
 }

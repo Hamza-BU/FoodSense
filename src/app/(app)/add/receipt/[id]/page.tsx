@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { z } from "zod";
 
 import { requireUser } from "@/lib/auth";
+import { getCategories, getShelfLifeTable } from "@/lib/inventory";
 import { getReceiptView } from "@/lib/receipts-server";
 
 import { ReceiptStatus } from "./receipt-status";
@@ -23,7 +24,7 @@ export default function ReceiptDetailPage({ params }: PageProps<"/add/receipt/[i
           <ChevronLeft className="size-4" aria-hidden="true" />
           Scan receipt
         </Link>
-        <h1 className="text-2xl font-bold tracking-tight">Your receipt</h1>
+        <h1 className="text-2xl font-bold tracking-tight">Check your receipt</h1>
       </div>
       {/* params is request data: read it inside the boundary (Cache Components). */}
       <Suspense fallback={<div className="h-40 animate-pulse rounded-xl bg-muted" aria-hidden="true" />}>
@@ -39,8 +40,12 @@ async function ReceiptLoader({ params }: { params: Promise<{ id: string }> }) {
 
   const user = await requireUser();
   // Only receipts from the user's own households (membership checked in the query).
-  const view = await getReceiptView(user.id, id);
+  const [view, categories, shelfLife] = await Promise.all([
+    getReceiptView(user.id, id),
+    getCategories(),
+    getShelfLifeTable(),
+  ]);
   if (!view) notFound();
 
-  return <ReceiptStatus initial={view} />;
+  return <ReceiptStatus initial={view} categories={categories} shelfLife={shelfLife} />;
 }

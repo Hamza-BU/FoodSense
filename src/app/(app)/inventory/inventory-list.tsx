@@ -3,7 +3,16 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronRight, Refrigerator, SearchX } from "lucide-react";
-import { useCallback, useMemo, useOptimistic, useState, useTransition } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useOptimistic,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 import { toast } from "sonner";
 
 import { LOCATION_META } from "@/components/storage-locations";
@@ -27,6 +36,8 @@ import {
   liveListFrom,
   optimisticChange,
   replayChanges,
+  summarizeChanges,
+  TOAST_BATCH_MS,
   type ItemAction,
   type ItemBroadcast,
   type ItemChange,
@@ -116,6 +127,12 @@ export function InventoryView({
   // The sheet keeps showing the last selected item while it animates closed.
   const [selected, setSelected] = useState<InventoryListItem | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  // Next keeps this page (hidden) when you navigate away and restores it when
+  // you return. An item sheet left open (e.g. browser Back while it was open)
+  // shouldn't still be open then: close it when the page is hidden.
+  useLayoutEffect(() => {
+    return () => setSheetOpen(false);
+  }, []);
 
   // ---- live list: server items + realtime changes
   const [live, setLive] = useState<LiveList>(() => liveListFrom(items));
@@ -144,6 +161,36 @@ export function InventoryView({
     [categories, members],
   );
 
+  // Toasts for other people's changes are batched per person: a burst (e.g.
+  // 12 items added from a receipt) becomes ONE toast, "Sam added 12 items".
+  const pendingToasts = useRef(
+    new Map<string, { actor: string; changes: ItemBroadcast[]; timer: number }>(),
+  );
+  useEffect(() => {
+    const pending = pendingToasts.current;
+    return () => {
+      for (const batch of pending.values()) window.clearTimeout(batch.timer);
+      pending.clear();
+    };
+  }, []);
+
+  function queueToast(actorKey: string, actor: string, broadcast: ItemBroadcast) {
+    const pending = pendingToasts.current;
+    const batch = pending.get(actorKey);
+    if (batch) {
+      batch.changes.push(broadcast);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const done = pending.get(actorKey);
+      pending.delete(actorKey);
+      if (!done) return;
+      const { message, description } = summarizeChanges(done.changes, done.actor);
+      toast(message, description ? { description } : undefined);
+    }, TOAST_BATCH_MS);
+    pending.set(actorKey, { actor, changes: [broadcast], timer });
+  }
+
   function onRealtimeChange(broadcast: ItemBroadcast) {
     const change = changeFromBroadcast(broadcast, names);
     setLive((current) => applyChange(current, change, params.q));
@@ -161,9 +208,13 @@ export function InventoryView({
     if (byMe) return; // our own change (this or another device): no toast
 
     const actor = (actorId && names.people[actorId]) || "Someone";
+    if (!sheetShowsIt) {
+      queueToast(actorId ?? "", actor, broadcast);
+      return;
+    }
+    // The item open in the sheet changed: say so right away.
     const message = describeChange(broadcast, actor);
-    if (!sheetShowsIt) toast(message);
-    else if (gone) toast(message, { description: "The item you had open was closed." });
+    if (gone) toast(message, { description: "The item you had open was closed." });
     else toast(message, { description: "The details you're looking at were updated." });
   }
 

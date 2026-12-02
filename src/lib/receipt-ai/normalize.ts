@@ -84,6 +84,19 @@ function isFood(value: unknown, categorySlug: string | null): boolean {
   return categorySlug !== null;
 }
 
+/**
+ * "4 Hass avocados" (quantity 4) → "Hass avocados": the count is already the
+ * quantity. Only a leading number equal to a count quantity (also "4x", "4 x",
+ * "4@"), so "7 grain bread" with quantity 1 keeps its name. Exported for tests.
+ */
+export function withoutCount(name: string, qty: number, lineUnit: ItemUnit): string {
+  if (lineUnit !== "item" && lineUnit !== "pack" && lineUnit !== "bunch") return name;
+  const match = /^(\d+)\s*(?:x|×|@)?\s+(.+)$/i.exec(name);
+  if (!match || Number(match[1]) !== qty) return name;
+  const rest = match[2].trim();
+  return rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : name;
+}
+
 // ------------------------------------------------- weighed produce lines
 //
 // Receipts print produce sold by weight over several lines, e.g. (ALDI):
@@ -243,13 +256,15 @@ export function normalizeReceipt(raw: unknown, categorySlugs: Iterable<string>):
     const knownSlug = known.has(slug) ? slug : null;
     const food = isFood(l.is_food, knownSlug);
 
+    const qty = quantity(l.quantity);
+    const lineUnit = unit(l.unit);
     lines.push({
       position: lines.length,
       rawText,
-      name,
+      name: name && withoutCount(name, qty, lineUnit),
       categorySlug: food ? knownSlug : null,
-      quantity: quantity(l.quantity),
-      unit: unit(l.unit),
+      quantity: qty,
+      unit: lineUnit,
       priceCents: priceCents(l.price_cents),
       isFood: food,
       confidence: confidence(l.confidence),

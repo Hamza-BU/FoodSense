@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 import { Suspense } from "react";
 
+import { FreshOnReturn } from "@/components/fresh-on-return";
 import { ItemForm } from "@/components/item-form";
 import { getHouseholdMembers, requireActiveHousehold } from "@/lib/household";
 import { getCategories, getShelfLifeTable } from "@/lib/inventory";
@@ -40,18 +41,21 @@ async function ManualAddLoader() {
   ]);
 
   return (
-    <ItemForm
-      mode="add"
-      householdId={household.id}
-      categories={categories}
-      shelfLife={shelfLife}
-      members={members.map((m) => ({
-        id: m.userId,
-        name:
-          (m.displayName ?? "Unnamed member") +
-          (m.userId === household.userId ? " (you)" : ""),
-      }))}
-    />
+    // Each visit starts fresh (no "Added Milk" screen or old values).
+    <FreshOnReturn>
+      <ItemForm
+        mode="add"
+        householdId={household.id}
+        categories={categories}
+        shelfLife={shelfLife}
+        members={members.map((m) => ({
+          id: m.userId,
+          name:
+            (m.displayName ?? "Unnamed member") +
+            (m.userId === household.userId ? " (you)" : ""),
+        }))}
+      />
+    </FreshOnReturn>
   );
 }
 

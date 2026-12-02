@@ -6,6 +6,7 @@ import { receiptUploaded } from "@/inngest/events";
 import { parseReceiptImage, ReceiptAiError } from "@/lib/receipt-ai";
 import {
   downloadReceiptImage,
+  getCorrectionHints,
   getReceiptCategories,
   markReceiptFailed,
   saveParsedReceipt,
@@ -17,8 +18,10 @@ import type { ReceiptFailure } from "@/lib/receipts";
 //
 //   receipt/uploaded { receiptId }
 //     → mark-processing (uploaded → processing; gets the row's storage_path)
-//     → read-receipt   (download with the admin client, parseReceiptImage)
-//     → save-lines     (receipt_lines + store/date, status parsed)
+//     → read-receipt   (download with the admin client, parseReceiptImage,
+//                       with the household's saved corrections as hints)
+//     → save-lines     (saved corrections applied to matching lines, then
+//                       receipt_lines + store/date, status parsed)
 //
 // Only the receipt id comes from the event; the household and the photo path
 // come from the receipts row. Errors thrown from here carry a failure CODE as
@@ -28,8 +31,13 @@ import type { ReceiptFailure } from "@/lib/receipts";
 /** Target: a 15-item receipt read in under 15 s. Slower reads are logged as warnings. */
 const PARSE_TARGET_MS = 15_000;
 
+/** Retry delays while the user waits (instead of Inngest's default backoff). */
+const UNAVAILABLE_RETRY_MS = 10_000;
+const BAD_RESPONSE_RETRY_MS = 3_000;
+
 const FAILURE_CODES = new Set<ReceiptFailure>([
   "rate_limited",
+  "ai_busy",
   "image_missing",
   "no_items",
   "not_configured",
@@ -47,7 +55,8 @@ export const parseReceipt = inngest.createFunction(
     id: "parse-receipt",
     name: "Read a receipt",
     triggers: [receiptUploaded],
-    // Each step retries up to 4 times with Inngest's exponential backoff.
+    // Each step retries up to 4 times. AI errors set their own short delays
+    // (RetryAfterError below); anything else uses Inngest's backoff.
     retries: 4,
     // Stay inside the AI provider's free-tier rate limits: at most 2 receipts
     // being read at once, and at most 8 started per minute (the rest queue).
@@ -73,9 +82,20 @@ export const parseReceipt = inngest.createFunction(
     const result = await step.run("read-receipt", async () => {
       const image = await downloadReceiptImage(started.storagePath);
       if (!image) throw new NonRetriableError("image_missing");
-      const categories = await getReceiptCategories();
+      const [categories, hints] = await Promise.all([
+        getReceiptCategories(),
+        getCorrectionHints(started.householdId),
+      ]);
       try {
-        return await parseReceiptImage(image, categories);
+        const read = await parseReceiptImage(image, categories, hints);
+        // Logged inside the step: code outside steps re-runs (and would log
+        // again) every time Inngest resumes the function for the next step.
+        const log = read.parseMs > PARSE_TARGET_MS ? console.warn : console.info;
+        log(
+          `[FoodSense] receipt ${receiptId} read by ${read.model} in ${read.parseMs} ms ` +
+            `(${read.receipt.lines.length} lines; target < ${PARSE_TARGET_MS} ms for 15 items)`,
+        );
+        return read;
       } catch (error) {
         if (!(error instanceof ReceiptAiError)) throw error;
         console.warn(`[FoodSense] receipt ${receiptId}: ${error.kind} (${error.message})`);
@@ -87,26 +107,29 @@ export const parseReceipt = inngest.createFunction(
             throw new NonRetriableError("not_configured");
           case "rejected":
             throw new NonRetriableError("unknown");
+          case "unavailable":
+            // Overloaded (503) even after the provider's own quick retry and
+            // fallback models. Someone is watching "Reading your receipt…",
+            // so retry soon rather than with Inngest's growing default backoff
+            // (minutes): 4 retries ≈ 1 minute in total, then "busy, try again".
+            throw new RetryAfterError("ai_busy", UNAVAILABLE_RETRY_MS);
           default:
-            // unavailable / bad_response: retry with backoff.
-            throw new Error("unknown");
+            // bad_response (invalid JSON): usually fine on a second try.
+            throw new RetryAfterError("unknown", BAD_RESPONSE_RETRY_MS);
         }
       }
     });
 
     const { receipt, model, parseMs } = result;
-    const log = parseMs > PARSE_TARGET_MS ? console.warn : console.info;
-    log(
-      `[FoodSense] receipt ${receiptId} read by ${model} in ${parseMs} ms ` +
-        `(${receipt.lines.length} lines; target < ${PARSE_TARGET_MS} ms for 15 items)`,
-    );
 
     if (receipt.lines.length === 0) {
       await step.run("mark-no-items", () => markReceiptFailed(receiptId, "no_items"));
       return { receiptId, model, parseMs, lines: 0 };
     }
 
-    await step.run("save-lines", () => saveParsedReceipt(receiptId, receipt, { model, parseMs }));
-    return { receiptId, model, parseMs, lines: receipt.lines.length };
+    const saved = await step.run("save-lines", () =>
+      saveParsedReceipt(receiptId, started.householdId, receipt, { model, parseMs }),
+    );
+    return { receiptId, model, parseMs, lines: receipt.lines.length, remembered: saved.corrected };
   },
 );

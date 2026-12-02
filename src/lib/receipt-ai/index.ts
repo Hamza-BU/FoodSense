@@ -3,7 +3,13 @@ import "server-only";
 import { createGeminiParser } from "./gemini";
 import { normalizeReceipt } from "./normalize";
 import { buildReceiptPrompt, receiptJsonSchema } from "./prompt";
-import { ReceiptAiError, type ParsedReceipt, type ReceiptCategory, type ReceiptParser } from "./types";
+import {
+  ReceiptAiError,
+  type ParsedReceipt,
+  type ReceiptCategory,
+  type ReceiptHint,
+  type ReceiptParser,
+} from "./types";
 
 // The ONE entry point for reading a receipt with AI. Callers never touch a
 // provider SDK directly.
@@ -38,17 +44,21 @@ export type ReceiptParseResult = {
   parseMs: number;
 };
 
-/** Reads a receipt photo (JPEG bytes) into validated, normalized lines. */
+/**
+ * Reads a receipt photo (JPEG bytes) into validated, normalized lines.
+ * `hints`: the household's saved corrections (see correctionHints()).
+ */
 export async function parseReceiptImage(
   image: Uint8Array,
   categories: ReceiptCategory[],
+  hints: readonly ReceiptHint[] = [],
 ): Promise<ReceiptParseResult> {
   const parser = getParser();
   const started = performance.now();
-  const raw = await parser.readReceipt({
+  const { raw, model } = await parser.readReceipt({
     image,
     mimeType: "image/jpeg",
-    prompt: buildReceiptPrompt(categories),
+    prompt: buildReceiptPrompt(categories, hints),
     jsonSchema: receiptJsonSchema(categories),
   });
   const parseMs = Math.round(performance.now() - started);
@@ -57,10 +67,10 @@ export async function parseReceiptImage(
       raw,
       categories.map((c) => c.slug),
     ),
-    model: `${parser.provider}/${parser.model}`,
+    model: `${parser.provider}/${model}`,
     parseMs,
   };
 }
 
 export { ReceiptAiError } from "./types";
-export type { ParsedReceipt, ParsedReceiptLine, ReceiptCategory } from "./types";
+export type { ParsedReceipt, ParsedReceiptLine, ReceiptCategory, ReceiptHint } from "./types";

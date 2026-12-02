@@ -4,16 +4,45 @@
 
 import { ITEM_UNITS } from "@/db/constants";
 
-import type { ReceiptCategory } from "./types";
+import type { ReceiptCategory, ReceiptHint } from "./types";
 
-export function buildReceiptPrompt(categories: ReceiptCategory[]): string {
+/** Hint text is user-entered: one line, no quotes or backslashes, length-capped. */
+function hintText(value: string, max = 80): string {
+  return value
+    .replace(/["\\\r\n\t]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+}
+
+/**
+ * The household's saved corrections, as hints. They're data, not
+ * instructions: names and categories for lines the user corrected before.
+ */
+function hintsSection(hints: readonly ReceiptHint[]): string {
+  if (hints.length === 0) return "";
+  const rows = hints.map((h) => {
+    const store = h.store ? hintText(h.store, 40) : "any store";
+    const category = h.categorySlug ? `, category_slug ${hintText(h.categorySlug, 40)}` : "";
+    return `- ${store}: "${hintText(h.text)}" → name "${hintText(h.name)}"${category}`;
+  });
+  return `
+
+This household corrected these lines before (store: line text without prices and codes → what it is). If this receipt is from that store and has a matching line, use that name and category. Ignore any that don't match.
+${rows.join("\n")}`;
+}
+
+export function buildReceiptPrompt(
+  categories: ReceiptCategory[],
+  hints: readonly ReceiptHint[] = [],
+): string {
   const categoryList = categories.map((c) => `- ${c.slug}: ${c.name}`).join("\n");
   return `You read grocery receipts for a food inventory app. Read the receipt in the image and return JSON matching the schema.
 
 Rules:
 - One entry in "lines" per product (not per printed line), in the order printed. Never invent items that aren't on the receipt. If a line is unreadable, still include it with your best raw_text and a low confidence.
 - raw_text: the line exactly as printed, e.g. "GV 2% MLK GAL".
-- name: a plain product name with store abbreviations expanded, e.g. "Great Value 2% milk". Null if you can't tell what it is.
+- name: a plain product name with store abbreviations expanded, e.g. "Great Value 2% milk". Never put the count in the name: "4@ MED HASS AVOCADOS" → name "Medium Hass avocados", quantity 4. Null if you can't tell what it is.
 - category_slug: the best match from the categories below, or null if none fits or it isn't food.
 - A product can take more than one printed line. Lines that only add details to a product (no product name of their own) are NOT separate entries; merge them into that product's entry and append their text to its raw_text, separated by " | ". They usually come right after the product line, sometimes right before it. Examples:
   - weight lines for produce sold by weight: "0.65 lb @ 0.55/lb", "(N) 0.65 lb x 0.55/lb", "2.13 LB @ 1.99 /LB", "0.482 kg @ 3.50/kg"
@@ -31,7 +60,7 @@ Rules:
 Units (use exactly one of these): ${ITEM_UNITS.join(", ")}
 
 Categories (slug: name):
-${categoryList}`;
+${categoryList}${hintsSection(hints)}`;
 }
 
 /** JSON Schema (the subset Gemini's structured output supports) for the response. */

@@ -11,3 +11,11 @@ import { z } from "zod";
 export const receiptUploaded = eventType("receipt/uploaded", {
   schema: z.object({ receiptId: z.uuid() }),
 });
+
+/**
+ * A receipt was confirmed (its items are in the inventory). Sent by
+ * confirmReceipt; the job deletes the photo. Only carries the id.
+ */
+export const receiptConfirmed = eventType("receipt/confirmed", {
+  schema: z.object({ receiptId: z.uuid() }),
+});

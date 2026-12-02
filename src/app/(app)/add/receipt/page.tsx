@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 import { Suspense } from "react";
 
+import { FreshOnReturn } from "@/components/fresh-on-return";
 import { requireActiveHousehold } from "@/lib/household";
 
 import { ReceiptUpload } from "./receipt-upload";
@@ -36,5 +37,10 @@ export default function ReceiptPage() {
 async function ReceiptUploadLoader() {
   // Membership is verified inside requireActiveHousehold().
   const household = await requireActiveHousehold();
-  return <ReceiptUpload householdId={household.id} />;
+  // Each visit starts fresh (not on "Starting to read it…" from the last receipt).
+  return (
+    <FreshOnReturn>
+      <ReceiptUpload householdId={household.id} />
+    </FreshOnReturn>
+  );
 }

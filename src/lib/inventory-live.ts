@@ -314,3 +314,31 @@ export function describeChange(change: ItemBroadcast, actor: string): string {
   }
   return `${actor} edited ${name}`;
 }
+
+/** Changes within this window from one person become one toast. */
+export const TOAST_BATCH_MS = 1200;
+
+/**
+ * One toast for several changes by the same person (e.g. 12 items added from
+ * a receipt): "Sam added 12 items", with the first few names as the
+ * description. A single change reads like describeChange().
+ */
+export function summarizeChanges(
+  changes: readonly ItemBroadcast[],
+  actor: string,
+): { message: string; description?: string } {
+  if (changes.length === 1) return { message: describeChange(changes[0], actor) };
+
+  const names = [...new Set(changes.map((c) => broadcastRow(c).name))];
+  const shown = names.slice(0, 3).join(", ");
+  const description = names.length > 3 ? `${shown} and ${names.length - 3} more` : shown;
+  const n = changes.length;
+
+  if (changes.every((c) => c.operation === "INSERT")) {
+    return { message: `${actor} added ${n} items`, description };
+  }
+  if (changes.every((c) => c.operation === "DELETE")) {
+    return { message: `${actor} deleted ${n} items`, description };
+  }
+  return { message: `${actor} made ${n} changes`, description };
+}
