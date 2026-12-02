@@ -2,8 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ChevronRight, PencilLine, ReceiptText, ScanBarcode } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
-
 export const metadata: Metadata = { title: "Add food · FoodSense" };
 
 const cardClass =
@@ -44,11 +42,21 @@ export default function AddPage() {
             <ChevronRight className="size-5 text-muted-foreground" aria-hidden="true" />
           </Link>
         </li>
-        <ComingSoonOption
-          icon={ReceiptText}
-          title="Scan receipt"
-          description="Snap your receipt to add a whole shop at once."
-        />
+        <li>
+          <Link
+            href="/add/receipt"
+            className={`${cardClass} transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none active:bg-muted`}
+          >
+            <OptionIcon icon={ReceiptText} />
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-semibold">Scan receipt</span>
+              <span className="block text-sm text-muted-foreground">
+                Snap your receipt to add a whole shop at once.
+              </span>
+            </span>
+            <ChevronRight className="size-5 text-muted-foreground" aria-hidden="true" />
+          </Link>
+        </li>
       </ul>
     </div>
   );
@@ -59,28 +67,5 @@ function OptionIcon({ icon: Icon }: { icon: typeof PencilLine }) {
     <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
       <Icon className="size-6" aria-hidden="true" />
     </span>
-  );
-}
-
-function ComingSoonOption({
-  icon,
-  title,
-  description,
-}: {
-  icon: typeof PencilLine;
-  title: string;
-  description: string;
-}) {
-  return (
-    <li>
-      <div className={`${cardClass} opacity-60`} aria-disabled="true">
-        <OptionIcon icon={icon} />
-        <span className="min-w-0 flex-1">
-          <span className="block text-base font-semibold">{title}</span>
-          <span className="block text-sm text-muted-foreground">{description}</span>
-        </span>
-        <Badge variant="secondary">Coming soon</Badge>
-      </div>
-    </li>
   );
 }

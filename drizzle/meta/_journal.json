@@ -85,6 +85,20 @@
       "when": 1796169082009,
       "tag": "0011_household_realtime",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796171716359,
+      "tag": "0012_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796171718877,
+      "tag": "0013_receipts_storage",
+      "breakpoints": true
     }
   ]
 }
