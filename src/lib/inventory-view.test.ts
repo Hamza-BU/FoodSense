@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  countByLocation,
   escapeLike,
+  filterItems,
+  matchesSearch,
   groupByCategory,
   groupByLocation,
   inventoryHref,
@@ -177,5 +180,46 @@ describe("summarizeItems", () => {
         today,
       ),
     ).toEqual({ total: 4, expiringSoon: 2, expired: 1 });
+  });
+});
+
+describe("matchesSearch / filterItems / countByLocation", () => {
+  const items: { name: string; categoryName: string; location: StorageLocation }[] = [
+    { name: "Milk", categoryName: "Dairy", location: "fridge" },
+    { name: "Peas", categoryName: "Frozen", location: "freezer" },
+    { name: "100% juice", categoryName: "Drinks", location: "fridge" },
+    { name: "Rice", categoryName: "Grains_pasta", location: "pantry" },
+  ];
+
+  it("matches the item or category name, case-insensitively", () => {
+    expect(matchesSearch(items[0], "MIL")).toBe(true);
+    expect(matchesSearch(items[0], "dairy")).toBe(true);
+    expect(matchesSearch(items[0], "  milk  ")).toBe(true);
+    expect(matchesSearch(items[0], "bread")).toBe(false);
+    expect(matchesSearch(items[0], "")).toBe(true);
+  });
+
+  it("matches % and _ literally, like the escaped ILIKE on the server", () => {
+    expect(matchesSearch(items[2], "100%")).toBe(true);
+    expect(matchesSearch(items[0], "%")).toBe(false);
+    expect(matchesSearch(items[3], "s_p")).toBe(true);
+    expect(matchesSearch(items[0], "_")).toBe(false);
+  });
+
+  it("filters by search and location together", () => {
+    expect(filterItems(items, { q: "", loc: null })).toEqual(items);
+    expect(filterItems(items, { q: "", loc: "fridge" }).map((i) => i.name)).toEqual([
+      "Milk",
+      "100% juice",
+    ]);
+    expect(filterItems(items, { q: "juice", loc: "fridge" }).map((i) => i.name)).toEqual([
+      "100% juice",
+    ]);
+    expect(filterItems(items, { q: "juice", loc: "pantry" })).toEqual([]);
+  });
+
+  it("counts items per location", () => {
+    expect(countByLocation(items)).toEqual({ fridge: 2, freezer: 1, pantry: 1 });
+    expect(countByLocation([])).toEqual({ fridge: 0, freezer: 0, pantry: 0 });
   });
 });

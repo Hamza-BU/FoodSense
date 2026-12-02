@@ -18,9 +18,12 @@ import { households } from "./households";
 import { products } from "./products";
 import { profiles } from "./profiles";
 
-// RLS is on for these tables, with no policies yet. Policies will be added when
-// we build Realtime. Server code connects as the database owner, so RLS doesn't
-// block it.
+// RLS is on for these tables, with no policies: clients can't read or write
+// them through the Data API. Server code connects as the database owner, so
+// RLS doesn't block it. Realtime doesn't need policies here either: changes to
+// inventory_items are broadcast by a trigger to a private per-household
+// channel, authorized by a policy on realtime.messages
+// (drizzle/0011_household_realtime.sql).
 
 export const storageLocation = pgEnum("storage_location", ["fridge", "freezer", "pantry"]);
 export const itemStatus = pgEnum("item_status", ["active", "used", "wasted"]);
@@ -103,6 +106,10 @@ export const inventoryItems = pgTable(
     // Bumped on every edit, for resolving conflicting edits later.
     version: integer("version").notNull().default(1),
     createdBy: uuid("created_by").references(() => profiles.id, { onDelete: "set null" }),
+    // Who made the latest insert/update (realtime shows it to the other
+    // members: "Sam marked Milk as used"). Set by every write; see
+    // updateItemVersioned(). Null for rows written before this column existed.
+    updatedBy: uuid("updated_by").references(() => profiles.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()

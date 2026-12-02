@@ -356,6 +356,7 @@ export async function addInventoryItem(
           ownerId: input.ownerId || null,
           priceCents: input.price,
           createdBy: user.id,
+          updatedBy: user.id,
           productBarcode: input.productBarcode,
         })
         .returning();
@@ -433,7 +434,7 @@ export async function editInventoryItem(
 
   try {
     await db.transaction(async (tx) => {
-      const updated = await updateItemVersioned(tx, item, input.version, {
+      const updated = await updateItemVersioned(tx, item, input.version, user.id, {
         name: input.name,
         categorySlug: input.categorySlug,
         quantity: input.quantity,

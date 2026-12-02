@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, count, eq, ilike, or, type SQL } from "drizzle-orm";
+import { and, asc, eq, ilike, or, type SQL } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
@@ -71,20 +71,21 @@ export type InventoryListItem = {
   ownerName: string | null;
 };
 
-export type InventoryFilters = {
-  /** Search text (already trimmed); "" = no search. */
-  q?: string;
-  /** Only this location; null/undefined = all. */
-  loc?: StorageLocation | null;
-};
-
 /**
- * WHERE conditions shared by the list and the counts: always this household's
- * active items, plus the search (case-insensitive, on the item name or the
- * category name, with % and _ in the input matched literally).
+ * Active items in a household, soonest expiry first, matching the search
+ * (case-insensitive, on the item name or the category name, with % and _ in
+ * the input matched literally: the same rule as matchesSearch() in
+ * inventory-view.ts, which the client applies to realtime changes).
+ *
+ * Every location is returned: the client filters by location (filterItems)
+ * and counts the location chips from the same list, so the counts stay
+ * correct as realtime changes arrive.
  */
-function searchConditions(householdId: string, q: string | undefined): SQL[] {
-  const conditions = [
+export async function getActiveItems(
+  householdId: string,
+  { q }: { q?: string } = {},
+): Promise<InventoryListItem[]> {
+  const conditions: SQL[] = [
     eq(inventoryItems.householdId, householdId),
     eq(inventoryItems.status, "active"),
   ];
@@ -93,16 +94,6 @@ function searchConditions(householdId: string, q: string | undefined): SQL[] {
     const match = or(ilike(inventoryItems.name, pattern), ilike(categories.name, pattern));
     if (match) conditions.push(match);
   }
-  return conditions;
-}
-
-/** Active items in a household, soonest expiry first, filtered by search and location. */
-export async function getActiveItems(
-  householdId: string,
-  { q, loc }: InventoryFilters = {},
-): Promise<InventoryListItem[]> {
-  const conditions = searchConditions(householdId, q);
-  if (loc) conditions.push(eq(inventoryItems.location, loc));
 
   const rows = await db
     .select({
@@ -134,24 +125,4 @@ export async function getActiveItems(
     ...row,
     ownerName: ownerId ? (ownerName ?? "Unnamed member") : null,
   }));
-}
-
-/**
- * How many active items match the search in each location (for the location
- * chips). Ignores the location filter, so every chip shows its own count.
- */
-export async function getLocationCounts(
-  householdId: string,
-  q?: string,
-): Promise<Record<StorageLocation, number>> {
-  const rows = await db
-    .select({ location: inventoryItems.location, count: count() })
-    .from(inventoryItems)
-    .innerJoin(categories, eq(categories.slug, inventoryItems.categorySlug))
-    .where(and(...searchConditions(householdId, q)))
-    .groupBy(inventoryItems.location);
-
-  const counts: Record<StorageLocation, number> = { fridge: 0, freezer: 0, pantry: 0 };
-  for (const row of rows) counts[row.location] = row.count;
-  return counts;
 }

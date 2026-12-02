@@ -6,13 +6,8 @@ import { Suspense } from "react";
 import { InstallBanner } from "@/components/install-app";
 import { requireUser } from "@/lib/auth";
 import { getLatestDigest } from "@/lib/digest-server";
-import { requireActiveHousehold } from "@/lib/household";
-import {
-  getActiveItems,
-  getCategories,
-  getLocationCounts,
-  getShelfLifeTable,
-} from "@/lib/inventory";
+import { getHouseholdMembers, requireActiveHousehold } from "@/lib/household";
+import { getActiveItems, getCategories, getShelfLifeTable } from "@/lib/inventory";
 import { parseInventoryParams } from "@/lib/inventory-view";
 
 import { InventoryListSkeleton, InventoryView } from "./inventory-list";
@@ -51,12 +46,14 @@ async function InventoryContent({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = parseInventoryParams(await searchParams);
-  // Only items in a household the user is verified to belong to. Search and
-  // the location filter are applied in the database query.
+  // Only items in a household the user is verified to belong to. The search
+  // is applied in the database query; the location filter and the chip counts
+  // on the client (so they stay right as realtime changes arrive).
   const [user, household] = await Promise.all([requireUser(), requireActiveHousehold()]);
-  const [items, counts, categories, shelfLife, digest] = await Promise.all([
-    getActiveItems(household.id, { q: params.q, loc: params.loc }),
-    getLocationCounts(household.id, params.q),
+  const [items, members, categories, shelfLife, digest] = await Promise.all([
+    getActiveItems(household.id, { q: params.q }),
+    // Names for owners and for "who changed it" toasts.
+    getHouseholdMembers(household.id),
     getCategories(),
     getShelfLifeTable(),
     // The banner compares its date with the device's today.
@@ -65,9 +62,13 @@ async function InventoryContent({
 
   return (
     <InventoryView
+      // A new household starts a fresh list and realtime subscription.
+      key={household.id}
+      householdId={household.id}
+      currentUserId={user.id}
+      members={members.map((m) => ({ id: m.userId, name: m.displayName }))}
       params={params}
       items={items}
-      counts={counts}
       categories={categories}
       shelfLife={shelfLife}
       digest={digest}

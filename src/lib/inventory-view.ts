@@ -72,6 +72,40 @@ export function escapeLike(input: string): string {
   return input.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
+type Searchable = { name: string; categoryName: string };
+
+/**
+ * The search rule, the same one the database query applies (ILIKE '%q%' on
+ * the item name or the category name): a case-insensitive substring match,
+ * with every character (including % and _) matched literally. "" matches all.
+ * Used on the client for items that arrive over realtime.
+ */
+export function matchesSearch(item: Searchable, q: string): boolean {
+  const needle = q.trim().toLowerCase();
+  if (!needle) return true;
+  return (
+    item.name.toLowerCase().includes(needle) ||
+    item.categoryName.toLowerCase().includes(needle)
+  );
+}
+
+/** The search and the location filter together. loc null = all locations. */
+export function filterItems<T extends Searchable & { location: StorageLocation }>(
+  items: T[],
+  { q, loc }: { q: string; loc: StorageLocation | null },
+): T[] {
+  return items.filter((item) => (!loc || item.location === loc) && matchesSearch(item, q));
+}
+
+/** Items per location, for the location chips. */
+export function countByLocation(
+  items: { location: StorageLocation }[],
+): Record<StorageLocation, number> {
+  const counts: Record<StorageLocation, number> = { fridge: 0, freezer: 0, pantry: 0 };
+  for (const item of items) counts[item.location]++;
+  return counts;
+}
+
 type Sortable = { expiryDate: CalendarDate; name: string };
 
 /** Soonest expiry first, then by name. Returns a new array. */

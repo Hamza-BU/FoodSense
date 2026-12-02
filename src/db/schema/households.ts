@@ -11,9 +11,10 @@ import {
 
 import { profiles } from "./profiles";
 
-// RLS is on for these tables, with no policies yet. Policies will be added when
-// we build Realtime. Server code connects as the database owner, so RLS doesn't
-// block it.
+// RLS is on for these tables, with no policies: clients can't read them
+// through the Data API. Server code connects as the database owner, so RLS
+// doesn't block it. Realtime checks membership with the SECURITY DEFINER
+// function public.is_household_member() (drizzle/0011_household_realtime.sql).
 
 export const householdRole = pgEnum("household_role", ["owner", "member"]);
 

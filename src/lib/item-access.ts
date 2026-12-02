@@ -16,6 +16,10 @@ import { getMembership } from "@/lib/household";
 //    one the client last saw, and bump the version on update. If someone else
 //    changed the item in the meantime nothing matches, and they throw
 //    VersionConflictError (rolling back the surrounding transaction).
+//    They also record who made the change (`updated_by`, or for a delete the
+//    transaction-local foodsense.actor_id setting), which the realtime trigger
+//    broadcasts to the other household members. Updates that don't bump the
+//    version aren't broadcast at all.
 
 export const VERSION_CONFLICT_MESSAGE = "Someone else just changed this item. Refreshing…";
 
@@ -48,20 +52,25 @@ export async function getItemForUser(
 }
 
 /**
- * Updates the item only if its version is still `expectedVersion`, and
- * increments the version. Throws VersionConflictError if no row matched.
+ * Updates the item only if its version is still `expectedVersion`, increments
+ * the version and sets `updated_by` to `userId`. Throws VersionConflictError
+ * if no row matched.
  */
 export async function updateItemVersioned(
   tx: Tx,
   item: Pick<InventoryItem, "id" | "householdId">,
   expectedVersion: number,
+  userId: string,
   set: Partial<
-    Omit<NewInventoryItem, "id" | "householdId" | "version" | "createdAt" | "createdBy">
+    Omit<
+      NewInventoryItem,
+      "id" | "householdId" | "version" | "createdAt" | "createdBy" | "updatedBy"
+    >
   >,
 ): Promise<InventoryItem> {
   const [updated] = await tx
     .update(inventoryItems)
-    .set({ ...set, version: sql`${inventoryItems.version} + 1` })
+    .set({ ...set, updatedBy: userId, version: sql`${inventoryItems.version} + 1` })
     .where(
       and(
         eq(inventoryItems.id, item.id),
@@ -74,12 +83,19 @@ export async function updateItemVersioned(
   return updated;
 }
 
-/** Deletes the item only if its version is still `expectedVersion`. */
+/**
+ * Deletes the item only if its version is still `expectedVersion`. `userId`
+ * is who deleted it: the realtime trigger reads it from the transaction-local
+ * setting foodsense.actor_id (a deleted row has no updated_by to set).
+ */
 export async function deleteItemVersioned(
   tx: Tx,
   item: Pick<InventoryItem, "id" | "householdId">,
   expectedVersion: number,
+  userId: string,
 ): Promise<void> {
+  // is_local = true: only for this transaction (safe with the transaction pooler).
+  await tx.execute(sql`select set_config('foodsense.actor_id', ${userId}, true)`);
   const deleted = await tx
     .delete(inventoryItems)
     .where(

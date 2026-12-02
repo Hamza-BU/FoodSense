@@ -38,7 +38,8 @@ import {
 //  2. loads the item and checks the user is a member of ITS household
 //     (getItemForUser; the household id never comes from the client),
 //  3. changes the item with updateItemVersioned / deleteItemVersioned, which
-//     only match the version the client last saw,
+//     only match the version the client last saw, bump it, and record the
+//     user as the one who changed it (for the realtime broadcast),
 //  4. writes the item_events row in the same transaction (except delete).
 
 /** Lets the client reverse an action: restore `previous` and delete the event. */
@@ -128,7 +129,9 @@ export async function markItemUsed(raw: { itemId: string; version: number }) {
     if (blocked) return blocked;
 
     const { updated, eventId } = await db.transaction(async (tx) => {
-      const updated = await updateItemVersioned(tx, item, input.version, { status: "used" });
+      const updated = await updateItemVersioned(tx, item, input.version, userId, {
+        status: "used",
+      });
       const [event] = await tx
         .insert(itemEvents)
         .values({
@@ -171,6 +174,7 @@ export async function markItemPartlyUsed(raw: { itemId: string; version: number;
         tx,
         item,
         input.version,
+        userId,
         // Nothing left: the item is used up. (It keeps its last quantity;
         // the events record what happened to it.)
         taken.finished
@@ -245,6 +249,7 @@ export async function wasteItem(
         tx,
         item,
         input.version,
+        userId,
         taken.finished
           ? { status: "wasted" }
           : { quantity: taken.remainingQuantity, priceCents: taken.remainingPriceCents },
@@ -301,7 +306,7 @@ export async function moveItem(raw: z.input<typeof moveSchema>) {
     });
 
     const { updated, eventId } = await db.transaction(async (tx) => {
-      const updated = await updateItemVersioned(tx, item, input.version, {
+      const updated = await updateItemVersioned(tx, item, input.version, userId, {
         location: input.location,
         expiryDate: next.expiryDate,
         expirySource: next.expirySource,
@@ -334,9 +339,9 @@ export async function moveItem(raw: z.input<typeof moveSchema>) {
 // For mistakes only: hard-deletes the item and writes NO event, so it never
 // counts as waste. Earlier events keep their snapshot (item_id becomes null).
 export async function deleteItem(raw: { itemId: string; version: number }) {
-  return withItem(z.object(itemRef), raw, async ({ item, input }) => {
+  return withItem(z.object(itemRef), raw, async ({ userId, item, input }) => {
     await db.transaction(async (tx) => {
-      await deleteItemVersioned(tx, item, input.version);
+      await deleteItemVersioned(tx, item, input.version, userId);
     });
     return { ok: true, message: `Deleted ${item.name}` };
   });
@@ -382,7 +387,7 @@ export async function undoItemAction(raw: UndoToken) {
     if (!event) return { ok: false, error: "It's too late to undo that." };
 
     await db.transaction(async (tx) => {
-      await updateItemVersioned(tx, item, input.version, input.previous);
+      await updateItemVersioned(tx, item, input.version, userId, input.previous);
       await tx.delete(itemEvents).where(eq(itemEvents.id, event.id));
     });
 

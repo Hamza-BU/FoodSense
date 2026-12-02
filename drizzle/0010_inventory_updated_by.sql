@@ -1,0 +1,2 @@
+ALTER TABLE "inventory_items" ADD COLUMN "updated_by" uuid;--> statement-breakpoint
+ALTER TABLE "inventory_items" ADD CONSTRAINT "inventory_items_updated_by_profiles_id_fk" FOREIGN KEY ("updated_by") REFERENCES "public"."profiles"("id") ON DELETE set null ON UPDATE no action;

@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronRight, Refrigerator, SearchX } from "lucide-react";
-import { useCallback, useState, useTransition } from "react";
+import { useCallback, useMemo, useOptimistic, useState, useTransition } from "react";
+import { toast } from "sonner";
 
 import { LOCATION_META } from "@/components/storage-locations";
 import { Button } from "@/components/ui/button";
+import { useHouseholdRealtime } from "@/hooks/use-household-realtime";
 import { useToday } from "@/hooks/use-today";
 import type { CalendarDate } from "@/lib/expiry";
 import {
@@ -18,14 +20,40 @@ import {
 } from "@/lib/expiry-status";
 import type { CategoryOption, InventoryListItem, ShelfLifeTable } from "@/lib/inventory";
 import {
+  applyChange,
+  broadcastRow,
+  changeFromBroadcast,
+  describeChange,
+  liveListFrom,
+  optimisticChange,
+  replayChanges,
+  type ItemAction,
+  type ItemBroadcast,
+  type ItemChange,
+  type LiveList,
+  type NameLookups,
+} from "@/lib/inventory-live";
+import {
+  countByLocation,
+  filterItems,
   groupByCategory,
   groupByLocation,
   inventoryHref,
+  matchesSearch,
   summarizeItems,
   type InventoryParams,
   type Section,
-  type StorageLocation,
 } from "@/lib/inventory-view";
+import {
+  deleteItem,
+  markItemPartlyUsed,
+  markItemUsed,
+  moveItem,
+  undoItemAction,
+  wasteItem,
+  type ItemActionResult,
+  type UndoToken,
+} from "@/lib/item-actions";
 import { cn } from "@/lib/utils";
 
 import { DigestBanner, type BannerDigest } from "./digest-banner";
@@ -33,11 +61,20 @@ import { formatQuantity } from "./format";
 import { InventoryControls, type Navigate } from "./inventory-controls";
 import { ItemSheet } from "./item-sheet";
 
-// The /inventory list. The server has already applied the search and the
-// location filter (see getActiveItems); here the items are grouped for the
-// current view. Grouping, badges and the summary depend on "today", so they're
-// worked out in the browser with the device's local date, not on the server
-// (which runs in UTC).
+// The /inventory list, live.
+//
+// - The server sends the household's active items matching the search (every
+//   location). Here they're filtered by location, counted for the chips and
+//   grouped for the current view, with the same pure helpers as before.
+// - Changes from other members arrive over realtime (useHouseholdRealtime)
+//   and are applied to the list straight away (applyChange; stale versions
+//   are ignored). Our own actions are shown at once with useOptimistic and
+//   rolled back if the server action fails.
+// - Grouping, badges and the summary depend on "today", so they're worked out
+//   in the browser with the device's local date, not on the server (UTC).
+
+/** How long realtime changes are kept to re-apply on top of a fresh server list. */
+const RECENT_CHANGE_MS = 10_000;
 
 const TONE_CLASSES: Record<ExpiryTone, string> = {
   danger: "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300",
@@ -48,18 +85,25 @@ const TONE_CLASSES: Record<ExpiryTone, string> = {
 /** Header height (3rem + 1px border + iOS safe area): the controls stick just below it. */
 const STICKY_TOP = "top-[calc(3rem+1px+env(safe-area-inset-top))]";
 
+/** A household member, for owner names and "who changed it" toasts. */
+export type MemberName = { id: string; name: string | null };
+
 export function InventoryView({
+  householdId,
+  currentUserId,
+  members,
   params,
   items,
-  counts,
   categories,
   shelfLife,
   digest,
 }: {
+  householdId: string;
+  currentUserId: string;
+  members: MemberName[];
   params: InventoryParams;
+  /** Active items matching the search, in every location (soonest expiry first). */
   items: InventoryListItem[];
-  /** Matching items per location, ignoring the location filter. */
-  counts: Record<StorageLocation, number>;
   categories: CategoryOption[];
   shelfLife: ShelfLifeTable;
   /** The user's latest expiry digest; the banner shows it only if it's for today. */
@@ -68,9 +112,66 @@ export function InventoryView({
   const router = useRouter();
   const today = useToday();
   const [pending, startTransition] = useTransition();
+  const [, startAction] = useTransition();
   // The sheet keeps showing the last selected item while it animates closed.
   const [selected, setSelected] = useState<InventoryListItem | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+
+  // ---- live list: server items + realtime changes
+  const [live, setLive] = useState<LiveList>(() => liveListFrom(items));
+  const [recent, setRecent] = useState<ItemChange[]>([]);
+  const [serverItems, setServerItems] = useState(items);
+  if (items !== serverItems) {
+    // A fresh server render (navigation, refresh, or after our own action).
+    // It's the truth as of its render; changes from the last few seconds are
+    // re-applied in case they committed after it (stale ones are skipped).
+    setServerItems(items);
+    setLive(replayChanges(items, recent, params.q));
+  }
+
+  // Our own actions show at once; React drops these when the action finishes,
+  // which rolls back a failed one. By then the server's version (realtime echo
+  // or the refreshed props) has the same version number, so nothing flickers.
+  const [shown, addOptimistic] = useOptimistic(live, (state: LiveList, change: ItemChange) =>
+    applyChange(state, change, params.q),
+  );
+
+  const names: NameLookups = useMemo(
+    () => ({
+      categories: Object.fromEntries(categories.map((c) => [c.slug, c.name])),
+      people: Object.fromEntries(members.map((m) => [m.id, m.name])),
+    }),
+    [categories, members],
+  );
+
+  function onRealtimeChange(broadcast: ItemBroadcast) {
+    const change = changeFromBroadcast(broadcast, names);
+    setLive((current) => applyChange(current, change, params.q));
+    setRecent((current) => [...current, change]);
+    setTimeout(
+      () => setRecent((current) => current.filter((c) => c !== change)),
+      RECENT_CHANGE_MS,
+    );
+
+    const actorId = broadcastRow(broadcast).updated_by;
+    const byMe = actorId !== null && actorId === currentUserId;
+    const sheetShowsIt = sheetOpen && selected?.id === change.id;
+    const gone = !change.item || !matchesSearch(change.item, params.q);
+    if (sheetShowsIt && gone) setSheetOpen(false);
+    if (byMe) return; // our own change (this or another device): no toast
+
+    const actor = (actorId && names.people[actorId]) || "Someone";
+    const message = describeChange(broadcast, actor);
+    if (!sheetShowsIt) toast(message);
+    else if (gone) toast(message, { description: "The item you had open was closed." });
+    else toast(message, { description: "The details you're looking at were updated." });
+  }
+
+  useHouseholdRealtime(householdId, {
+    onChange: onRealtimeChange,
+    // Reconnected or back in the foreground: refetch once to catch anything missed.
+    onResync: () => router.refresh(),
+  });
 
   // A transition keeps the current list on screen (dimmed) while the server
   // renders the new one, so the controls never unmount mid-typing.
@@ -85,8 +186,53 @@ export function InventoryView({
     [router],
   );
 
-  const householdIsEmpty =
-    !params.q && counts.fridge + counts.freezer + counts.pantry === 0;
+  function undo(token: UndoToken) {
+    void undoItemAction(token).then((result) => {
+      if (result.ok) {
+        toast.success(result.message);
+      } else {
+        toast.error(result.error);
+        if (result.conflict) router.refresh();
+      }
+    });
+  }
+
+  /** Runs an item action from the sheet: shown at once, rolled back if it fails. */
+  function runAction(item: InventoryListItem, action: ItemAction) {
+    setSheetOpen(false);
+    startAction(async () => {
+      addOptimistic(optimisticChange(item, action));
+      let result: ItemActionResult;
+      try {
+        result = await callItemAction(item, action);
+      } catch (error) {
+        console.error("item action failed", error);
+        toast.error("Couldn't save that. Check your connection and try again.");
+        return;
+      }
+      if (result.ok) {
+        const token = result.undo;
+        toast.success(
+          result.message,
+          token
+            ? { duration: 5000, action: { label: "Undo", onClick: () => undo(token) } }
+            : undefined,
+        );
+      } else {
+        toast.error(result.error);
+        if (result.conflict) router.refresh();
+      }
+    });
+  }
+
+  const counts = countByLocation(shown.items);
+  const visibleItems = filterItems(shown.items, params);
+  // The open item as it is now (live); the snapshot while the sheet closes.
+  const liveSelected = selected
+    ? shown.items.find((item) => item.id === selected.id)
+    : undefined;
+
+  const householdIsEmpty = !params.q && shown.items.length === 0;
   if (householdIsEmpty) return <EmptyState />;
 
   const openItem = (item: InventoryListItem) => {
@@ -115,7 +261,7 @@ export function InventoryView({
         )}
       >
         <InventoryControls params={params} counts={counts} navigate={navigate} />
-        <Summary items={items} today={today} />
+        <Summary items={visibleItems} today={today} />
       </div>
 
       <div
@@ -123,14 +269,14 @@ export function InventoryView({
         className={cn("pt-4 pb-20 transition-opacity", pending && "opacity-60")}
         aria-busy={pending}
       >
-        {items.length === 0 ? (
+        {visibleItems.length === 0 ? (
           <NoResults params={params} navigate={navigate} />
         ) : !today ? (
           // The device's date is only known after hydration.
           <InventoryListSkeleton />
         ) : (
           <Sections
-            sections={sectionsFor(params, items, categories, today)}
+            sections={sectionsFor(params, visibleItems, categories, today)}
             today={today}
             onOpen={openItem}
           />
@@ -138,13 +284,35 @@ export function InventoryView({
       </div>
 
       <ItemSheet
-        item={selected}
-        open={sheetOpen}
+        item={liveSelected ?? selected}
+        // Closes by itself if the item leaves the list.
+        open={sheetOpen && liveSelected !== undefined}
         onOpenChange={setSheetOpen}
         shelfLife={shelfLife}
+        onAction={runAction}
       />
     </>
   );
+}
+
+function callItemAction(item: InventoryListItem, action: ItemAction): Promise<ItemActionResult> {
+  const ref = { itemId: item.id, version: item.version };
+  switch (action.kind) {
+    case "used":
+      return markItemUsed(ref);
+    case "partly_used":
+      return markItemPartlyUsed({ ...ref, amount: action.amount });
+    case "wasted":
+      return wasteItem(
+        action.amount === "all"
+          ? { ...ref, mode: "all" }
+          : { ...ref, mode: "some", amount: action.amount },
+      );
+    case "moved":
+      return moveItem({ ...ref, location: action.location, today: action.today });
+    case "deleted":
+      return deleteItem(ref);
+  }
 }
 
 function sectionsFor(

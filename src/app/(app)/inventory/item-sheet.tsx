@@ -1,18 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   ArrowRightLeft,
   CheckCheck,
-  Loader2,
   Pencil,
   PieChart,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
-import { useState, useTransition } from "react";
-import { toast } from "sonner";
+import { useState } from "react";
 
 import { LocationPicker } from "@/components/item-form";
 import { LOCATION_META } from "@/components/storage-locations";
@@ -37,16 +34,7 @@ import {
 } from "@/lib/expiry";
 import { daysUntilExpiry, expiryBadgeLabel, relativeDays } from "@/lib/expiry-status";
 import type { InventoryListItem, ShelfLifeTable } from "@/lib/inventory";
-import {
-  deleteItem,
-  moveItem,
-  undoItemAction,
-  markItemUsed,
-  markItemPartlyUsed,
-  wasteItem,
-  type ItemActionResult,
-  type UndoToken,
-} from "@/lib/item-actions";
+import type { ItemAction } from "@/lib/inventory-live";
 import { isValidAmount } from "@/lib/item-math";
 import { cn } from "@/lib/utils";
 
@@ -65,19 +53,23 @@ function formatDate(date: CalendarDate) {
 }
 
 /**
- * Bottom sheet with an item's details and actions. Results come back as a
- * toast (with Undo where it applies); the server refreshes /inventory.
+ * Bottom sheet with an item's details and actions. `item` is the live item
+ * (realtime changes from other members show up here). Choosing an action
+ * hands it to `onAction`, which closes the sheet, shows the change at once
+ * (optimistic) and reports the result as a toast (with Undo where it applies).
  */
 export function ItemSheet({
   item,
   open,
   onOpenChange,
   shelfLife,
+  onAction,
 }: {
   item: InventoryListItem | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   shelfLife: ShelfLifeTable;
+  onAction: (item: InventoryListItem, action: ItemAction) => void;
 }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -92,6 +84,7 @@ export function ItemSheet({
             item={item}
             shelfLife={shelfLife}
             close={() => onOpenChange(false)}
+            onAction={(action) => onAction(item, action)}
           />
         )}
       </SheetContent>
@@ -103,52 +96,15 @@ function ItemSheetBody({
   item,
   shelfLife,
   close,
+  onAction,
 }: {
   item: InventoryListItem;
   shelfLife: ShelfLifeTable;
   close: () => void;
+  onAction: (action: ItemAction) => void;
 }) {
-  const router = useRouter();
   const today = useToday();
   const [view, setView] = useState<View>("details");
-  const [pending, startTransition] = useTransition();
-  const ref = { itemId: item.id, version: item.version };
-
-  function undo(token: UndoToken) {
-    void undoItemAction(token).then((result) => {
-      if (result.ok) {
-        toast.success(result.message);
-      } else {
-        toast.error(result.error);
-        if (result.conflict) router.refresh();
-      }
-    });
-  }
-
-  function perform(action: () => Promise<ItemActionResult>) {
-    startTransition(async () => {
-      const result = await action();
-      if (result.ok) {
-        close();
-        const token = result.undo;
-        if (token) {
-          toast.success(result.message, {
-            duration: 5000,
-            action: { label: "Undo", onClick: () => undo(token) },
-          });
-        } else {
-          toast.success(result.message);
-        }
-      } else {
-        toast.error(result.error);
-        if (result.conflict) {
-          close();
-          router.refresh();
-        }
-      }
-    });
-  }
-
   const back = () => setView("details");
 
   return (
@@ -165,8 +121,7 @@ function ItemSheetBody({
           <Details
             item={item}
             today={today}
-            pending={pending}
-            onUseAll={() => perform(() => markItemUsed(ref))}
+            onUseAll={() => onAction({ kind: "used" })}
             onView={setView}
             onEdit={close}
           />
@@ -174,27 +129,17 @@ function ItemSheetBody({
         {view === "use-some" && (
           <AmountPanel
             item={item}
-            pending={pending}
             label="How much did you use?"
             confirmLabel="Use it"
             onBack={back}
-            onConfirm={(amount) => perform(() => markItemPartlyUsed({ ...ref, amount }))}
+            onConfirm={(amount) => onAction({ kind: "partly_used", amount })}
           />
         )}
         {view === "waste" && (
           <WastePanel
             item={item}
-            pending={pending}
             onBack={back}
-            onConfirm={(choice) =>
-              perform(() =>
-                wasteItem(
-                  choice === "all"
-                    ? { ...ref, mode: "all" }
-                    : { ...ref, mode: "some", amount: choice },
-                ),
-              )
-            }
+            onConfirm={(amount) => onAction({ kind: "wasted", amount })}
           />
         )}
         {view === "move" && (
@@ -202,11 +147,8 @@ function ItemSheetBody({
             item={item}
             today={today}
             shelfLife={shelfLife}
-            pending={pending}
             onBack={back}
-            onConfirm={(location, todayDate) =>
-              perform(() => moveItem({ ...ref, location, today: todayDate }))
-            }
+            onConfirm={onAction}
           />
         )}
         {view === "delete" && (
@@ -217,11 +159,10 @@ function ItemSheetBody({
               away, use Wasted instead.
             </p>
             <PanelButtons
-              pending={pending}
               confirmLabel="Delete"
               destructive
               onBack={back}
-              onConfirm={() => perform(() => deleteItem(ref))}
+              onConfirm={() => onAction({ kind: "deleted" })}
             />
           </div>
         )}
@@ -233,14 +174,12 @@ function ItemSheetBody({
 function Details({
   item,
   today,
-  pending,
   onUseAll,
   onView,
   onEdit,
 }: {
   item: InventoryListItem;
   today: CalendarDate | null;
-  pending: boolean;
   onUseAll: () => void;
   onView: (view: View) => void;
   onEdit: () => void;
@@ -275,17 +214,10 @@ function Details({
       </dl>
 
       <div className="grid grid-cols-2 gap-2">
-        <ActionButton
-          icon={CheckCheck}
-          label="Used it all"
-          onClick={onUseAll}
-          disabled={pending}
-          busy={pending}
-          primary
-        />
-        <ActionButton icon={PieChart} label="Used some" onClick={() => onView("use-some")} disabled={pending} />
-        <ActionButton icon={Trash2} label="Wasted" onClick={() => onView("waste")} disabled={pending} />
-        <ActionButton icon={ArrowRightLeft} label="Move" onClick={() => onView("move")} disabled={pending} />
+        <ActionButton icon={CheckCheck} label="Used it all" onClick={onUseAll} primary />
+        <ActionButton icon={PieChart} label="Used some" onClick={() => onView("use-some")} />
+        <ActionButton icon={Trash2} label="Wasted" onClick={() => onView("waste")} />
+        <ActionButton icon={ArrowRightLeft} label="Move" onClick={() => onView("move")} />
         <Button
           variant="outline"
           className="col-span-2 h-14 gap-2 text-base"
@@ -303,7 +235,6 @@ function Details({
           size="sm"
           className="text-muted-foreground hover:text-destructive"
           onClick={() => onView("delete")}
-          disabled={pending}
         >
           Delete item
         </Button>
@@ -316,15 +247,11 @@ function ActionButton({
   icon: Icon,
   label,
   onClick,
-  disabled,
-  busy,
   primary,
 }: {
   icon: LucideIcon;
   label: string;
   onClick: () => void;
-  disabled?: boolean;
-  busy?: boolean;
   primary?: boolean;
 }) {
   return (
@@ -332,27 +259,20 @@ function ActionButton({
       variant={primary ? "default" : "outline"}
       className="h-16 flex-col gap-1 text-base"
       onClick={onClick}
-      disabled={disabled}
     >
-      {busy ? (
-        <Loader2 className="size-5 animate-spin" aria-hidden="true" />
-      ) : (
-        <Icon className="size-5" aria-hidden="true" />
-      )}
+      <Icon className="size-5" aria-hidden="true" />
       {label}
     </Button>
   );
 }
 
 function PanelButtons({
-  pending,
   confirmLabel,
   confirmDisabled,
   destructive,
   onBack,
   onConfirm,
 }: {
-  pending: boolean;
   confirmLabel: string;
   confirmDisabled?: boolean;
   destructive?: boolean;
@@ -366,13 +286,11 @@ function PanelButtons({
         variant={destructive ? "destructive" : "default"}
         className="h-12 text-base"
         onClick={onConfirm}
-        disabled={pending || confirmDisabled}
-        aria-busy={pending}
+        disabled={confirmDisabled}
       >
-        {pending && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
         {confirmLabel}
       </Button>
-      <Button size="lg" variant="ghost" className="h-12 text-base" onClick={onBack} disabled={pending}>
+      <Button size="lg" variant="ghost" className="h-12 text-base" onClick={onBack}>
         Back
       </Button>
     </div>
@@ -424,14 +342,12 @@ function AmountInput({
 
 function AmountPanel({
   item,
-  pending,
   label,
   confirmLabel,
   onBack,
   onConfirm,
 }: {
   item: InventoryListItem;
-  pending: boolean;
   label: string;
   confirmLabel: string;
   onBack: () => void;
@@ -450,7 +366,6 @@ function AmountPanel({
     >
       <AmountInput item={item} value={value} onChange={setValue} label={label} />
       <PanelButtons
-        pending={pending}
         confirmLabel={confirmLabel}
         confirmDisabled={!valid}
         onBack={onBack}
@@ -462,12 +377,10 @@ function AmountPanel({
 
 function WastePanel({
   item,
-  pending,
   onBack,
   onConfirm,
 }: {
   item: InventoryListItem;
-  pending: boolean;
   onBack: () => void;
   /** "all", or the amount wasted. */
   onConfirm: (choice: "all" | number) => void;
@@ -506,7 +419,6 @@ function WastePanel({
         <AmountInput item={item} value={value} onChange={setValue} label="Amount wasted" />
       )}
       <PanelButtons
-        pending={pending}
         confirmLabel="Log as wasted"
         confirmDisabled={!valid}
         destructive
@@ -521,21 +433,20 @@ function MovePanel({
   item,
   today,
   shelfLife,
-  pending,
   onBack,
   onConfirm,
 }: {
   item: InventoryListItem;
   today: CalendarDate | null;
   shelfLife: ShelfLifeTable;
-  pending: boolean;
   onBack: () => void;
-  onConfirm: (location: StorageLocation, today: CalendarDate) => void;
+  onConfirm: (action: Extract<ItemAction, { kind: "moved" }>) => void;
 }) {
   const [target, setTarget] = useState<StorageLocation | null>(null);
 
   let preview: React.ReactNode = "Choose where to move it.";
   let note: string | null = null;
+  let confirm: (() => void) | null = null;
   if (target && today) {
     // Same helpers the server uses; the server recomputes on confirm.
     const resolved = resolveShelfLifeDays({
@@ -551,6 +462,9 @@ function MovePanel({
       newLocationDays: resolved.days,
       today,
     });
+    // The preview is also what the list shows until the server's result
+    // arrives; the server recomputes the expiry itself.
+    confirm = () => onConfirm({ kind: "moved", location: target, today, ...next });
     const when = formatCalendarDate(next.expiryDate, { day: "numeric", month: "short" });
     const rel = relativeDays(daysUntilExpiry(next.expiryDate, today));
     if (next.expiryDate > item.expiryDate) {
@@ -596,11 +510,10 @@ function MovePanel({
         {note && <p className="mt-1 text-amber-700 dark:text-amber-400">{note}</p>}
       </div>
       <PanelButtons
-        pending={pending}
         confirmLabel={target ? `Move to ${LOCATION_META[target].label}` : "Move"}
-        confirmDisabled={!target || !today}
+        confirmDisabled={!confirm}
         onBack={onBack}
-        onConfirm={() => target && today && onConfirm(target, today)}
+        onConfirm={() => confirm?.()}
       />
     </div>
   );
