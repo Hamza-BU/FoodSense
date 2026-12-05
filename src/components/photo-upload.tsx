@@ -26,6 +26,8 @@ export type PhotoUploadProps = {
   cameraHint: string;
   /** Disables the buttons (e.g. no location chosen yet). */
   disabled?: boolean;
+  /** Longest side of the uploaded JPEG; default RECEIPT_MAX_SIDE. */
+  maxSide?: number;
 };
 
 type Phase =
@@ -59,7 +61,14 @@ function uploadWithProgress(
   });
 }
 
-export function PhotoUpload({ start, finish, hrefFor, cameraHint, disabled = false }: PhotoUploadProps) {
+export function PhotoUpload({
+  start,
+  finish,
+  hrefFor,
+  cameraHint,
+  disabled = false,
+  maxSide,
+}: PhotoUploadProps) {
   const router = useRouter();
   const cameraInput = useRef<HTMLInputElement>(null);
   const libraryInput = useRef<HTMLInputElement>(null);
@@ -91,7 +100,7 @@ export function PhotoUpload({ start, finish, hrefFor, cameraHint, disabled = fal
     setPhase({ kind: "preparing" });
     let jpeg: Blob;
     try {
-      jpeg = await resizeImageToJpeg(file);
+      jpeg = await resizeImageToJpeg(file, maxSide ? { maxSide } : {});
     } catch (error) {
       console.error("resize failed", error);
       setPhase({

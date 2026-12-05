@@ -64,9 +64,9 @@ export default function AddPage() {
           >
             <OptionIcon icon={Camera} />
             <span className="min-w-0 flex-1">
-              <span className="block text-base font-semibold">Scan fridge</span>
+              <span className="block text-base font-semibold">Scan a shelf</span>
               <span className="block text-sm text-muted-foreground">
-                Snap a shelf to update what you have.
+                Snap your fridge, freezer or pantry to update what you have.
               </span>
             </span>
             <ChevronRight className="size-5 text-muted-foreground" aria-hidden="true" />

@@ -8,7 +8,7 @@ import { requireActiveHousehold } from "@/lib/household";
 
 import { FridgeUpload } from "./fridge-upload";
 
-export const metadata: Metadata = { title: "Scan fridge · FoodSense" };
+export const metadata: Metadata = { title: "Scan a shelf · FoodSense" };
 
 export default function FridgeScanPage() {
   return (
@@ -21,9 +21,9 @@ export default function FridgeScanPage() {
           <ChevronLeft className="size-4" aria-hidden="true" />
           Add food
         </Link>
-        <h1 className="text-2xl font-bold tracking-tight">Scan fridge</h1>
+        <h1 className="text-2xl font-bold tracking-tight">Scan a shelf</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Snap a shelf and we&apos;ll suggest what to add, and what might be gone. You check
+          Snap a shelf in your fridge, freezer or pantry and we&apos;ll suggest what to add, and what might be gone. You check
           everything before anything changes.
         </p>
       </div>

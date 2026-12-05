@@ -11,6 +11,7 @@ import {
   downloadScanImage,
   findStaleScanPhotos,
   getScanCategories,
+  getTrackedNames,
   markScanFailed,
   saveScanResult,
   startScanProcessing,
@@ -76,9 +77,12 @@ export const parseFridgeScan = inngest.createFunction(
     const reading = await step.run("read-photo", async () => {
       const image = await downloadScanImage(started.storagePath);
       if (!image) throw new NonRetriableError("image_missing");
-      const categories = await getScanCategories();
+      const [categories, tracked] = await Promise.all([
+        getScanCategories(),
+        getTrackedNames(started.householdId, started.location),
+      ]);
       try {
-        const read = await readFridgePhoto(image, categories, started.location);
+        const read = await readFridgePhoto(image, categories, started.location, tracked);
         const log = read.parseMs > PARSE_TARGET_MS ? console.warn : console.info;
         log(
           `[FoodSense] fridge scan ${scanId} read by ${read.model} in ${read.parseMs} ms ` +

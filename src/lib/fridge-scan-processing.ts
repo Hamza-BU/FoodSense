@@ -12,6 +12,7 @@ import {
 } from "@/db/schema";
 import type { FridgeCategory } from "@/lib/fridge-ai";
 import type { FridgeReading } from "@/lib/fridge-ai/normalize";
+import { MAX_TRACKED_HINTS } from "@/lib/fridge-ai/prompt";
 import {
   FRIDGE_SCANS_BUCKET,
   fridgeScanFailureMessage,
@@ -64,6 +65,27 @@ export async function getScanCategories(): Promise<FridgeCategory[]> {
     .select({ slug: categories.slug, name: categories.name })
     .from(categories)
     .orderBy(asc(categories.sortOrder), asc(categories.name));
+}
+
+/**
+ * Names of the household's ACTIVE items in the scanned location (prompt hints,
+ * so a seen item gets the name the household uses). Household and location
+ * come from the scan row, never the event.
+ */
+export async function getTrackedNames(householdId: string, location: StorageLocation): Promise<string[]> {
+  const rows = await db
+    .selectDistinct({ name: inventoryItems.name })
+    .from(inventoryItems)
+    .where(
+      and(
+        eq(inventoryItems.householdId, householdId),
+        eq(inventoryItems.status, "active"),
+        eq(inventoryItems.location, location),
+      ),
+    )
+    .orderBy(asc(inventoryItems.name))
+    .limit(MAX_TRACKED_HINTS);
+  return rows.map((r) => r.name);
 }
 
 /**

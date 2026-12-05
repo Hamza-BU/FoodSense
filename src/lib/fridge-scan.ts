@@ -20,6 +20,13 @@ export function fridgeScanStoragePath(householdId: string, scanId: string): stri
 }
 
 /** Scans per household per rolling 24 hours (each one is a paid AI call). */
+/**
+ * Longest side of an uploaded shelf photo. Larger than receipts (1600): a
+ * shelf has many small items, and more pixels help the model read them. A
+ * 2048 px JPEG at 0.85 is ~0.5–1.5 MB, well under the bucket's 5 MB.
+ */
+export const FRIDGE_PHOTO_MAX_SIDE = 2048;
+
 export const FRIDGE_SCANS_PER_DAY = 10;
 /** Unconfirmed photos are deleted after this long (the hourly cleanup). */
 export const UNCONFIRMED_PHOTO_HOURS = 24;

@@ -12,7 +12,7 @@ import { getCategories } from "@/lib/inventory";
 
 import { FridgeStatus } from "./fridge-status";
 
-export const metadata: Metadata = { title: "Fridge scan · FoodSense" };
+export const metadata: Metadata = { title: "Shelf scan · FoodSense" };
 
 export default function FridgeScanDetailPage({ params }: PageProps<"/add/fridge/[id]">) {
   return (
@@ -23,7 +23,7 @@ export default function FridgeScanDetailPage({ params }: PageProps<"/add/fridge/
           className="-ml-1 inline-flex items-center gap-0.5 text-sm text-muted-foreground hover:text-foreground"
         >
           <ChevronLeft className="size-4" aria-hidden="true" />
-          Scan fridge
+          Scan a shelf
         </Link>
         <h1 className="text-2xl font-bold tracking-tight">Check what we saw</h1>
       </div>

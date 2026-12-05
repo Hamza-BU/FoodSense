@@ -7,6 +7,7 @@ import { LocationPicker } from "@/components/item-form";
 import { PhotoUpload } from "@/components/photo-upload";
 import { Label } from "@/components/ui/label";
 import type { StorageLocation } from "@/db/schema";
+import { FRIDGE_PHOTO_MAX_SIDE } from "@/lib/fridge-scan";
 import { finishFridgeScan, startFridgeScan } from "@/lib/fridge-scan-actions";
 
 // Where the photo is from (chosen first: matching only looks at that place),
@@ -30,6 +31,7 @@ export function FridgeUpload({ householdId }: { householdId: string }) {
         finish={(scanId) => finishFridgeScan({ scanId })}
         hrefFor={(scanId) => `/add/fridge/${scanId}`}
         cameraHint="One shelf at a time, with the door fully open and the light on."
+        maxSide={FRIDGE_PHOTO_MAX_SIDE}
       />
 
       <div className="space-y-2 rounded-xl border bg-muted/40 p-4 text-sm">

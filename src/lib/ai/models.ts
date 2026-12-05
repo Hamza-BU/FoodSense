@@ -10,6 +10,14 @@
 export const DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite";
 
 /**
+ * Default for shelf scans (FRIDGE_AI_MODEL): a photo of a shelf is harder to
+ * read than a receipt (many small, overlapping items, no text to go by) and
+ * the answer is short, so the stronger Flash model is worth its few extra
+ * seconds. Its backup is the Flash-Lite default.
+ */
+export const DEFAULT_FRIDGE_MODEL = "gemini-3.6-flash";
+
+/**
  * Tried in order when the main model is overloaded (503) or unreachable.
  * Override with GEMINI_RECEIPT_FALLBACK_MODELS (comma-separated; "none" for no
  * fallback). gemini-3.6-flash is slower (~11 s) but a separate capacity pool.
