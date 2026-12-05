@@ -13,6 +13,7 @@
     "test": "vitest run",
     "db:seed": "tsx src/db/seed.ts",
     "db:remap-products": "tsx src/db/remap-products.ts",
+    "db:seed-insights": "tsx src/db/seed-insight-events.ts",
     "inngest:dev": "npx --yes inngest-cli@latest dev --no-discovery -u http://localhost:3000/api/inngest",
     "icons": "node scripts/generate-icons.mjs"
   },
@@ -32,6 +33,7 @@
     "postgres": "^4.1.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "recharts": "^3.11.3",
     "server-only": "^0.0.1",
     "shadcn": "^4.23.1",
     "sonner": "^2.0.8",

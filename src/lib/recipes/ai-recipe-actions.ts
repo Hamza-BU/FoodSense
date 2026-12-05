@@ -9,7 +9,7 @@ import { getActiveItems } from "@/lib/inventory";
 
 import { AI_RECIPES_PER_DAY, aiRecipesLeft } from "./ai-fallback";
 import { aiProblemMessage, countOnDemandToday, generateRecipe } from "./ai-recipe";
-import { userToday } from "./recipes-server";
+import { userToday } from "@/lib/user-time";
 
 // "Create a recipe from my expiring food": always a NEW AI recipe (no 24-hour
 // reuse), at most AI_RECIPES_PER_DAY per household per 24 hours, to stay

@@ -9,7 +9,7 @@ import { requireActiveHousehold } from "@/lib/household";
 import { getActiveItems } from "@/lib/inventory";
 import { getAiRecipe } from "@/lib/recipes/ai-recipe";
 import { isPantryStaple } from "@/lib/recipes/ai-recipe-shape";
-import { userToday } from "@/lib/recipes/recipes-server";
+import { userToday } from "@/lib/user-time";
 import { readyTime } from "@/lib/recipes/recipe-text";
 import { splitIngredients } from "@/lib/recipes/split";
 

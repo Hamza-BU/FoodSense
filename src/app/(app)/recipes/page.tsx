@@ -15,7 +15,8 @@ import {
   getRecentAiRecipes,
 } from "@/lib/recipes/ai-recipe";
 import { rankAll, type RankedEntry } from "@/lib/recipes/combine";
-import { getSuggestions, recipeProblemMessage, userToday } from "@/lib/recipes/recipes-server";
+import { getSuggestions, recipeProblemMessage } from "@/lib/recipes/recipes-server";
+import { userToday } from "@/lib/user-time";
 import { readyTime, shortItemName, urgentLine, usageLine } from "@/lib/recipes/recipe-text";
 import { meetsAcceptanceRule, urgentItems, usableItems, type UsableItem } from "@/lib/recipes/score";
 import type { RecipeSummary } from "@/lib/recipes/types";

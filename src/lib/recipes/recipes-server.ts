@@ -3,9 +3,8 @@ import "server-only";
 import { eq, inArray, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { profiles, recipeCache, recipeDetailsCache } from "@/db/schema";
-import { isValidTimeZone } from "@/lib/digest";
-import { today, type CalendarDate } from "@/lib/expiry";
+import { recipeCache, recipeDetailsCache } from "@/db/schema";
+import type { CalendarDate } from "@/lib/expiry";
 
 import { toIngredientName } from "./ingredient-name";
 import {
@@ -36,17 +35,6 @@ const SEARCH_RESULTS = 20;
 /** The extra "urgent items only" search, when the first one found no recipe using 2+ of them. */
 const URGENT_SEARCH_RESULTS = 10;
 const URGENT_SEARCH_INGREDIENTS = 6;
-
-/** The user's "today" in their saved timezone (the server runs in UTC). */
-export async function userToday(userId: string): Promise<CalendarDate> {
-  const [profile] = await db
-    .select({ timezone: profiles.timezone })
-    .from(profiles)
-    .where(eq(profiles.id, userId))
-    .limit(1);
-  const zone = profile?.timezone;
-  return today(zone && isValidTimeZone(zone) ? zone : "UTC");
-}
 
 export type RecipeProblem = "quota" | "not_configured" | "unavailable";
 

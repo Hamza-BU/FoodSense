@@ -10,7 +10,8 @@ import { requireUser } from "@/lib/auth";
 import { requireActiveHousehold } from "@/lib/household";
 import { getActiveItems } from "@/lib/inventory";
 
-import { getSuggestions, recipeProblemMessage, userToday } from "./recipes-server";
+import { getSuggestions, recipeProblemMessage } from "./recipes-server";
+import { userToday } from "@/lib/user-time";
 
 // "Refresh" on /recipes: fetch new suggestions, skipping the 12-hour cache.
 // Limited to once per 10 minutes per household (recipe_refreshes), to stay
