@@ -1,11 +1,18 @@
 import "server-only";
 
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
 
 import type { db } from "@/db";
 import { itemEvents, type InventoryItem } from "@/db/schema";
 import { updateItemVersioned } from "@/lib/item-access";
-import { eventSnapshot, takeAmount, undoSnapshot, type UndoSnapshot } from "@/lib/item-math";
+import {
+  estimateWasteCents,
+  eventSnapshot,
+  takeAmount,
+  undoSnapshot,
+  type UndoSnapshot,
+} from "@/lib/item-math";
 
 // The core of "used it all", "used some" and "undo", inside a transaction the
 // caller owns. Used by the item actions (src/lib/item-actions.ts: one item)
@@ -27,6 +34,22 @@ export type UndoToken = {
 };
 
 export const UNDO_WINDOW_MINUTES = 10;
+
+/** Validates an UndoToken coming back from the client (the server re-checks everything in undoInTx). */
+export const undoTokenSchema = z.object({
+  itemId: z.uuid(),
+  eventId: z.uuid(),
+  version: z.int().positive(),
+  previous: z.object({
+    quantity: z.number().positive().max(1_000_000),
+    status: z.enum(["active", "used", "wasted"]),
+    location: z.enum(["fridge", "freezer", "pantry"]),
+    expiryDate: z.iso.date(),
+    expirySource: z.enum(["predicted", "printed", "manual"]),
+    priceCents: z.int().nonnegative().max(100_000_000).nullable(),
+    predictedDays: z.int().nonnegative().max(100_000).nullable().optional(),
+  }),
+});
 
 /**
  * Uses an item: all of it (`amount` null → status used, event "used"), or
@@ -80,6 +103,64 @@ export async function applyItemUse(
     .returning({ id: itemEvents.id });
   return {
     message: taken.finished ? `Used up ${item.name}` : `Used ${amount} ${item.unit} of ${item.name}`,
+    finished: taken.finished,
+    undo: { itemId: item.id, eventId: event.id, version: updated.version, previous: undoSnapshot(item) },
+  };
+}
+
+/**
+ * Logs an item as wasted: all of it (`amount` = its quantity → status
+ * wasted) or some (quantity and price reduced). Event "wasted" with the
+ * estimated value (estimateWasteCents: its price, else the category's
+ * average; null, never $0, when neither is known). Used by the Wasted action
+ * and fridge-scan removals. `amount` must already be valid (isValidAmount).
+ */
+export async function applyItemWaste(
+  tx: Tx,
+  {
+    item,
+    version,
+    userId,
+    amount,
+    categoryAvgPriceCents,
+  }: {
+    item: InventoryItem;
+    version: number;
+    userId: string;
+    amount: number;
+    categoryAvgPriceCents: number | null;
+  },
+): Promise<{ message: string; undo: UndoToken; finished: boolean }> {
+  const estimate = estimateWasteCents({
+    quantity: item.quantity,
+    amount,
+    priceCents: item.priceCents,
+    categoryAvgPriceCents,
+  });
+  const taken = takeAmount({ quantity: item.quantity, priceCents: item.priceCents, amount });
+  const updated = await updateItemVersioned(
+    tx,
+    item,
+    version,
+    userId,
+    taken.finished
+      ? { status: "wasted" }
+      : { quantity: taken.remainingQuantity, priceCents: taken.remainingPriceCents },
+  );
+  const [event] = await tx
+    .insert(itemEvents)
+    .values({
+      householdId: item.householdId,
+      itemId: item.id,
+      userId,
+      type: "wasted",
+      ...eventSnapshot(item, { quantity: amount, priceCents: estimate }),
+    })
+    .returning({ id: itemEvents.id });
+  return {
+    message: taken.finished
+      ? `Logged ${item.name} as wasted`
+      : `Logged ${amount} ${item.unit} of ${item.name} as wasted`,
     finished: taken.finished,
     undo: { itemId: item.id, eventId: event.id, version: updated.version, previous: undoSnapshot(item) },
   };

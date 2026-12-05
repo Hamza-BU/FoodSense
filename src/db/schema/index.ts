@@ -8,3 +8,4 @@ export * from "./plu-codes";
 export * from "./notifications";
 export * from "./receipts";
 export * from "./recipes";
+export * from "./fridge-scans";

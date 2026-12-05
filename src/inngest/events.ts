@@ -33,3 +33,17 @@ export const shelfLifeObserve = eventType("foodsense/shelf-life.observe", {
     location: z.enum(["fridge", "freezer", "pantry"]),
   }),
 });
+
+/**
+ * A fridge photo is in Storage and ready to read. Sent by finishFridgeScan /
+ * retryFridgeScan. Only the id: the job uses the row's household_id,
+ * storage_path and location.
+ */
+export const fridgeScanUploaded = eventType("fridge-scan/uploaded", {
+  schema: z.object({ scanId: z.uuid() }),
+});
+
+/** A fridge scan was confirmed or cancelled: delete its photo. Only the id. */
+export const fridgeScanFinished = eventType("fridge-scan/finished", {
+  schema: z.object({ scanId: z.uuid() }),
+});

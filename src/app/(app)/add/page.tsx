@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ChevronRight, PencilLine, ReceiptText, ScanBarcode } from "lucide-react";
+import { Camera, ChevronRight, PencilLine, ReceiptText, ScanBarcode } from "lucide-react";
 
 export const metadata: Metadata = { title: "Add food · FoodSense" };
 
@@ -52,6 +52,21 @@ export default function AddPage() {
               <span className="block text-base font-semibold">Scan receipt</span>
               <span className="block text-sm text-muted-foreground">
                 Snap your receipt to add a whole shop at once.
+              </span>
+            </span>
+            <ChevronRight className="size-5 text-muted-foreground" aria-hidden="true" />
+          </Link>
+        </li>
+        <li>
+          <Link
+            href="/add/fridge"
+            className={`${cardClass} transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none active:bg-muted`}
+          >
+            <OptionIcon icon={Camera} />
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-semibold">Scan fridge</span>
+              <span className="block text-sm text-muted-foreground">
+                Snap a shelf to update what you have.
               </span>
             </span>
             <ChevronRight className="size-5 text-muted-foreground" aria-hidden="true" />

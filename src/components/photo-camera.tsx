@@ -5,9 +5,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 
-// In-page camera for taking a receipt photo on computers (laptop/USB webcams),
-// where <input capture> just opens a file picker. Phones use their own camera
-// app instead (see receipt-upload.tsx).
+// In-page camera for taking a photo (receipts, fridge shelves) on computers
+// (laptop/USB webcams), where <input capture> just opens a file picker.
+// Phones use their own camera app instead (see photo-upload.tsx).
 //
 // RULE: the camera must always be stopped when this component unmounts, the
 // tab is hidden, the page is left, or a photo is taken, so the camera light
@@ -27,11 +27,14 @@ type Status =
 
 const CAPTURE_QUALITY = 0.92; // resized and re-compressed again before upload
 
-export function ReceiptCamera({
+export function PhotoCamera({
+  hint,
   onCapture,
   onCancel,
   onChooseFile,
 }: {
+  /** Shown under the live preview, e.g. how to frame the photo. */
+  hint: string;
   onCapture: (photo: Blob) => void;
   onCancel: () => void;
   onChooseFile: () => void;
@@ -74,7 +77,7 @@ export function ReceiptCamera({
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        // Receipt text needs detail: ask for 1080p, accept what the camera has.
+        // Text and labels need detail: ask for 1080p, accept what the camera has.
         video: {
           facingMode: { ideal: "environment" },
           width: { ideal: 1920 },
@@ -84,7 +87,7 @@ export function ReceiptCamera({
     } catch (error) {
       if (run !== runRef.current) return;
       const name = error instanceof DOMException ? error.name : "";
-      console.warn("[receipt-camera] getUserMedia failed:", error);
+      console.warn("[photo-camera] getUserMedia failed:", error);
       setStatus(
         name === "NotAllowedError" || name === "SecurityError"
           ? "denied"
@@ -184,7 +187,7 @@ export function ReceiptCamera({
   return (
     <div className="space-y-3">
       <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg bg-black">
-        {/* Not mirrored: the receipt's text should read the right way round. */}
+        {/* Not mirrored: text in the photo should read the right way round. */}
         <video
           ref={videoRef}
           className={`size-full object-contain ${status === "live" ? "" : "invisible"}`}
@@ -214,7 +217,7 @@ export function ReceiptCamera({
 
       {status === "live" && (
         <p className="text-center text-sm text-muted-foreground">
-          Hold the receipt flat and fill the frame, with all the lines in view.
+          {hint}
         </p>
       )}
 

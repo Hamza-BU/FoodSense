@@ -23,14 +23,8 @@ import {
   VERSION_CONFLICT_MESSAGE,
   VersionConflictError,
 } from "@/lib/item-access";
-import {
-  estimateWasteCents,
-  eventSnapshot,
-  isValidAmount,
-  takeAmount,
-  undoSnapshot,
-} from "@/lib/item-math";
-import { undoInTx, applyItemUse, type UndoToken } from "@/lib/item-use";
+import { eventSnapshot, isValidAmount, undoSnapshot } from "@/lib/item-math";
+import { undoInTx, applyItemUse, applyItemWaste, type UndoToken } from "@/lib/item-use";
 import { requestShelfLifeUpdate } from "@/lib/shelf-life-events";
 
 // Actions on an existing item: used it all, used some, wasted, move, delete,
@@ -178,50 +172,19 @@ export async function wasteItem(
       .where(eq(categories.slug, item.categorySlug))
       .limit(1);
 
-    const estimate = estimateWasteCents({
-      quantity: item.quantity,
-      amount: wastedAmount,
-      priceCents: item.priceCents,
-      // Null (not 0) if the category is somehow missing: unknown, not free.
-      categoryAvgPriceCents: category?.avgPriceCents ?? null,
-    });
-    const taken = takeAmount({
-      quantity: item.quantity,
-      priceCents: item.priceCents,
-      amount: wastedAmount,
-    });
-
-    const { updated, eventId } = await db.transaction(async (tx) => {
-      const updated = await updateItemVersioned(
-        tx,
+    const { message, undo } = await db.transaction((tx) =>
+      applyItemWaste(tx, {
         item,
-        input.version,
+        version: input.version,
         userId,
-        taken.finished
-          ? { status: "wasted" }
-          : { quantity: taken.remainingQuantity, priceCents: taken.remainingPriceCents },
-      );
-      const [event] = await tx
-        .insert(itemEvents)
-        .values({
-          householdId: item.householdId,
-          itemId: item.id,
-          userId,
-          type: "wasted",
-          ...eventSnapshot(item, { quantity: wastedAmount, priceCents: estimate }),
-        })
-        .returning({ id: itemEvents.id });
-      return { updated, eventId: event.id };
-    });
+        amount: wastedAmount,
+        // Null (not 0) if the category is somehow missing: unknown, not free.
+        categoryAvgPriceCents: category?.avgPriceCents ?? null,
+      }),
+    );
 
     learnFrom(item);
-    return {
-      ok: true,
-      message: taken.finished
-        ? `Logged ${item.name} as wasted`
-        : `Logged ${wastedAmount} ${item.unit} of ${item.name} as wasted`,
-      undo: { itemId: item.id, eventId, version: updated.version, previous: undoSnapshot(item) },
-    };
+    return { ok: true, message, undo };
   });
 }
 

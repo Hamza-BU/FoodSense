@@ -9,7 +9,7 @@ import { inventoryItems, type InventoryItem } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import { requireActiveHousehold } from "@/lib/household";
 import { VersionConflictError } from "@/lib/item-access";
-import { undoInTx, applyItemUse, type UndoToken } from "@/lib/item-use";
+import { undoInTx, applyItemUse, undoTokenSchema, type UndoToken } from "@/lib/item-use";
 import { requestShelfLifeUpdate } from "@/lib/shelf-life-events";
 
 import { buildCookedUpdates, cookedMessage, cookedPayloadSchema } from "./cooked";
@@ -105,21 +105,6 @@ export async function markRecipeCooked(raw: unknown): Promise<CookedResult> {
   );
   return { ok: true, count: undo.length, message: cookedMessage(undo.length), undo };
 }
-
-const undoTokenSchema = z.object({
-  itemId: z.uuid(),
-  eventId: z.uuid(),
-  version: z.int().positive(),
-  previous: z.object({
-    quantity: z.number().positive().max(1_000_000),
-    status: z.enum(["active", "used", "wasted"]),
-    location: z.enum(["fridge", "freezer", "pantry"]),
-    expiryDate: z.iso.date(),
-    expirySource: z.enum(["predicted", "printed", "manual"]),
-    priceCents: z.int().nonnegative().max(100_000_000).nullable(),
-    predictedDays: z.int().nonnegative().max(100_000).nullable().optional(),
-  }),
-});
 
 /** Undo for "I cooked this": restores every item, all or nothing. */
 export async function undoRecipeCooked(raw: unknown): Promise<{ ok: true; message: string } | { ok: false; error: string }> {

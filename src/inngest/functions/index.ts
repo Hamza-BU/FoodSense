@@ -1,4 +1,5 @@
 import { expiryCheck } from "./expiry-check";
+import { cleanupFridgeScanPhotos, deleteFridgeScanPhoto, parseFridgeScan } from "./fridge-scan";
 import { parseReceipt } from "./parse-receipt";
 import { cleanupReceiptImages, deleteReceiptImage } from "./receipt-images";
 import { nightlyShelfLife, observeShelfLife } from "./shelf-life";
@@ -11,4 +12,7 @@ export const functions = [
   cleanupReceiptImages,
   observeShelfLife,
   nightlyShelfLife,
+  parseFridgeScan,
+  deleteFridgeScanPhoto,
+  cleanupFridgeScanPhotos,
 ];

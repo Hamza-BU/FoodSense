@@ -148,6 +148,20 @@
       "when": 1796492681557,
       "tag": "0020_shelf_life_reset",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796500458682,
+      "tag": "0021_fridge_scans",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796500466661,
+      "tag": "0022_fridge_scans_storage",
+      "breakpoints": true
     }
   ]
 }
