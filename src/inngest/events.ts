@@ -19,3 +19,17 @@ export const receiptUploaded = eventType("receipt/uploaded", {
 export const receiptConfirmed = eventType("receipt/confirmed", {
   schema: z.object({ receiptId: z.uuid() }),
 });
+
+/**
+ * An item of this category was used or wasted in this location (or such an
+ * action was undone): recompute the household's learned shelf life for it.
+ * Carries only which row to recompute; the job reads everything else from
+ * the database. Sent by requestShelfLifeUpdate() (src/lib/shelf-life-events.ts).
+ */
+export const shelfLifeObserve = eventType("foodsense/shelf-life.observe", {
+  schema: z.object({
+    householdId: z.uuid(),
+    categorySlug: z.string().min(1).max(100),
+    location: z.enum(["fridge", "freezer", "pantry"]),
+  }),
+});

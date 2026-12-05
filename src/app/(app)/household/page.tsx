@@ -9,6 +9,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { getLearnedShelfLife } from "@/lib/expiry-server";
 import { getHouseholdMembers, requireActiveHousehold } from "@/lib/household";
 
 import {
@@ -16,6 +17,7 @@ import {
   LeaveHouseholdButton,
   RenameHouseholdForm,
 } from "./household-settings";
+import { LearnedShelfLifeCard } from "./learned-shelf-life";
 
 export const metadata: Metadata = { title: "Household settings · FoodSense" };
 
@@ -34,7 +36,10 @@ async function HouseholdSettings() {
   // Membership is verified inside requireActiveHousehold(); only then do we
   // load members for this household id.
   const household = await requireActiveHousehold();
-  const members = await getHouseholdMembers(household.id);
+  const [members, learned] = await Promise.all([
+    getHouseholdMembers(household.id),
+    getLearnedShelfLife(household.id),
+  ]);
   const isOwner = household.role === "owner";
 
   return (
@@ -94,6 +99,8 @@ async function HouseholdSettings() {
           </ul>
         </CardContent>
       </Card>
+
+      <LearnedShelfLifeCard learn={learned.learn} rows={learned.rows} />
 
       <LeaveHouseholdButton
         householdId={household.id}

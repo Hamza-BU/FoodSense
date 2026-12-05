@@ -91,6 +91,8 @@ export type UndoSnapshot = {
   expiryDate: CalendarDate;
   expirySource: ExpirySource;
   priceCents: number | null;
+  /** Optional: tokens made before this field existed don't have it. */
+  predictedDays?: number | null;
 };
 
 /** Captures the fields an action may change, before the action changes them. */
@@ -102,13 +104,16 @@ export function undoSnapshot(item: UndoSnapshot): UndoSnapshot {
     expiryDate: item.expiryDate,
     expirySource: item.expirySource,
     priceCents: item.priceCents,
+    predictedDays: item.predictedDays ?? null,
   };
 }
 
 /**
  * The item_events snapshot columns for an event about `item`. `quantity` and
  * `priceCents` default to the item's, but can be overridden with the amount
- * the event is about (e.g. how much was wasted and what it was worth).
+ * the event is about (e.g. how much was wasted and what it was worth). The
+ * dates and predicted days are what adaptive expiry learns from
+ * (src/lib/adaptive-expiry.ts).
  */
 export function eventSnapshot<Unit extends string>(
   item: {
@@ -118,6 +123,10 @@ export function eventSnapshot<Unit extends string>(
     unit: Unit;
     location: Location;
     priceCents: number | null;
+    purchaseDate: CalendarDate;
+    expiryDate: CalendarDate;
+    expirySource: ExpirySource;
+    predictedDays: number | null;
   },
   overrides: { quantity?: number; priceCents?: number | null } = {},
 ) {
@@ -128,5 +137,9 @@ export function eventSnapshot<Unit extends string>(
     unit: item.unit,
     location: item.location,
     priceCents: overrides.priceCents !== undefined ? overrides.priceCents : item.priceCents,
+    purchaseDate: item.purchaseDate,
+    expiryDate: item.expiryDate,
+    expirySource: item.expirySource,
+    predictedDays: item.predictedDays,
   };
 }

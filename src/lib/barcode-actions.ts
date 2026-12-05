@@ -16,11 +16,12 @@ import {
   addDays,
   isCalendarDate,
   predictExpiryDate,
-  resolveShelfLifeDays,
   today,
   type CategoryShelfLife,
 } from "@/lib/expiry";
 import { requireActiveHousehold } from "@/lib/household";
+import { applyAdjustments, resolveHouseholdDays } from "@/lib/adaptive-expiry";
+import { getHouseholdAdjustments } from "@/lib/expiry-server";
 import { fetchOffProduct } from "@/lib/open-food-facts";
 import { getPluCode } from "@/lib/plu";
 import { getProduct, isFreshNotFound, saveOffLookup } from "@/lib/products";
@@ -91,15 +92,15 @@ export async function lookupBarcode(raw: {
   const classified = classifyCode(parsed.data.code);
   if (classified.kind === "invalid") return { status: "invalid", error: classified.error };
   if (classified.kind === "plu") {
-    await requireActiveHousehold();
-    return lookupPlu(classified.code, classified.organic, parsed.data.today);
+    const household = await requireActiveHousehold();
+    return lookupPlu(household.id, classified.code, classified.organic, parsed.data.today);
   }
   const { barcode } = classified;
 
   // Speed: the household check and the cache read run in parallel (nothing
   // is returned unless the check passes). A cached product then needs just
   // one more query for its suggestion: about 3 round trips in all.
-  const [, cached] = await Promise.all([requireActiveHousehold(), getProduct(barcode)]);
+  const [household, cached] = await Promise.all([requireActiveHousehold(), getProduct(barcode)]);
   let product = cached;
 
   if (!product || (product.lookupStatus === "not_found" && !isFreshNotFound(product))) {
@@ -126,12 +127,13 @@ export async function lookupBarcode(raw: {
       imageUrl: product.imageUrl,
       source: product.source,
     },
-    suggestion: await suggestionFor(product.categorySlug, parsed.data.today),
+    suggestion: await suggestionFor(household.id, product.categorySlug, parsed.data.today),
   };
 }
 
 /** Produce codes: our plu_codes table only, never Open Food Facts. */
 async function lookupPlu(
+  householdId: string,
   code: string,
   organic: boolean,
   today: string,
@@ -142,11 +144,12 @@ async function lookupPlu(
     status: "plu_found",
     plu: { code, organic, name: organic ? organicName(row.name) : row.name },
     // The code's own location (e.g. bananas → pantry) beats the category's.
-    suggestion: await suggestionFor(row.categorySlug, today, row.defaultLocation),
+    suggestion: await suggestionFor(householdId, row.categorySlug, today, row.defaultLocation),
   };
 }
 
 async function suggestionFor(
+  householdId: string,
   categorySlug: string | null,
   purchaseDate: string,
   locationOverride: StorageLocation | null = null,
@@ -155,16 +158,20 @@ async function suggestionFor(
     return { categorySlug: null, location: locationOverride, predictedExpiryDate: null };
   }
 
-  // One query: the category's default location plus all its shelf-life rules.
-  const rows = await db
-    .select({
-      defaultLocation: categories.defaultLocation,
-      ruleLocation: shelfLifeRules.location,
-      ruleDays: shelfLifeRules.days,
-    })
-    .from(categories)
-    .leftJoin(shelfLifeRules, eq(shelfLifeRules.categorySlug, categories.slug))
-    .where(eq(categories.slug, categorySlug));
+  // In parallel: the category's default location plus all its shelf-life
+  // rules (one query), and the household's learned days for it.
+  const [rows, adjustments] = await Promise.all([
+    db
+      .select({
+        defaultLocation: categories.defaultLocation,
+        ruleLocation: shelfLifeRules.location,
+        ruleDays: shelfLifeRules.days,
+      })
+      .from(categories)
+      .leftJoin(shelfLifeRules, eq(shelfLifeRules.categorySlug, categories.slug))
+      .where(eq(categories.slug, categorySlug)),
+    getHouseholdAdjustments(householdId, categorySlug),
+  ]);
   if (rows.length === 0) return { categorySlug: null, location: null, predictedExpiryDate: null };
 
   const rules: CategoryShelfLife = {};
@@ -172,7 +179,11 @@ async function suggestionFor(
 
   const location = locationOverride ?? rows[0].defaultLocation;
   // Same resolver the server's add action uses (via getShelfLifeDays).
-  const { days } = resolveShelfLifeDays({ categorySlug, location, rules });
+  const { days } = resolveHouseholdDays({
+    categorySlug,
+    location,
+    shelfLife: { rules: applyAdjustments({ [categorySlug]: rules }, adjustments), adjustments },
+  });
   const { expiryDate } = predictExpiryDate({ purchaseDate, days });
   return { categorySlug, location, predictedExpiryDate: expiryDate };
 }

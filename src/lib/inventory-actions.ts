@@ -305,8 +305,13 @@ export async function addInventoryItem(
     return fieldError("ownerId", "That person isn't in this household.");
   }
 
-  // Recompute the expiry from the rules; never trust a date from the client.
-  const days = await getShelfLifeDays(input.categorySlug, input.location);
+  // Recompute the expiry from the household's rules (base + learned); never
+  // trust a date from the client.
+  const days = await getShelfLifeDays({
+    householdId: household.id,
+    categorySlug: input.categorySlug,
+    location: input.location,
+  });
   const { expiryDate, expirySource } = predictExpiryDate({
     purchaseDate: input.purchaseDate,
     days,
@@ -353,6 +358,7 @@ export async function addInventoryItem(
           purchaseDate: input.purchaseDate,
           expiryDate,
           expirySource,
+          predictedDays: expirySource === "predicted" ? days : null,
           ownerId: input.ownerId || null,
           priceCents: input.price,
           createdBy: user.id,
@@ -423,8 +429,13 @@ export async function editInventoryItem(
     return fieldError("ownerId", "That person isn't in this household.");
   }
 
-  // Same rule as the form's preview (expiryAfterEdit), recomputed here.
-  const days = await getShelfLifeDays(input.categorySlug, input.location);
+  // Same rule as the form's preview (expiryAfterEdit), recomputed here with
+  // the item's own household's rules.
+  const days = await getShelfLifeDays({
+    householdId: item.householdId,
+    categorySlug: input.categorySlug,
+    location: input.location,
+  });
   const next = expiryAfterEdit({
     before: item,
     after: input,
@@ -443,6 +454,9 @@ export async function editInventoryItem(
         purchaseDate: input.purchaseDate,
         expiryDate: next.expiryDate,
         expirySource: next.expirySource,
+        // The days behind a new prediction; none for a typed date; else as it was.
+        predictedDays:
+          next.reason === "recomputed" ? days : next.reason === "manual" ? null : item.predictedDays,
         ownerId: input.ownerId || null,
         priceCents: input.price,
       });

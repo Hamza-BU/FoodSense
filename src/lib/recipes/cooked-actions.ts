@@ -10,6 +10,7 @@ import { requireUser } from "@/lib/auth";
 import { requireActiveHousehold } from "@/lib/household";
 import { VersionConflictError } from "@/lib/item-access";
 import { undoInTx, applyItemUse, type UndoToken } from "@/lib/item-use";
+import { requestShelfLifeUpdate } from "@/lib/shelf-life-events";
 
 import { buildCookedUpdates, cookedMessage, cookedPayloadSchema } from "./cooked";
 
@@ -95,6 +96,13 @@ export async function markRecipeCooked(raw: unknown): Promise<CookedResult> {
   }
 
   revalidateFood();
+  // Adaptive expiry: one request per category + location (deduplicated).
+  requestShelfLifeUpdate(
+    plan.updates.map((u) => {
+      const item = byId.get(u.itemId)!;
+      return { householdId: item.householdId, categorySlug: item.categorySlug, location: item.location };
+    }),
+  );
   return { ok: true, count: undo.length, message: cookedMessage(undo.length), undo };
 }
 
@@ -109,6 +117,7 @@ const undoTokenSchema = z.object({
     expiryDate: z.iso.date(),
     expirySource: z.enum(["predicted", "printed", "manual"]),
     priceCents: z.int().nonnegative().max(100_000_000).nullable(),
+    predictedDays: z.int().nonnegative().max(100_000).nullable().optional(),
   }),
 });
 
@@ -145,5 +154,12 @@ export async function undoRecipeCooked(raw: unknown): Promise<{ ok: true; messag
   }
 
   revalidateFood();
+  requestShelfLifeUpdate(
+    items.map((item) => ({
+      householdId: item.householdId,
+      categorySlug: item.categorySlug,
+      location: item.location,
+    })),
+  );
   return { ok: true, message: tokens.length === 1 ? "Undone: the item is back" : `Undone: ${tokens.length} items are back` };
 }

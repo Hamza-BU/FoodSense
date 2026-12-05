@@ -14,6 +14,7 @@
     "db:seed": "tsx src/db/seed.ts",
     "db:remap-products": "tsx src/db/remap-products.ts",
     "db:seed-insights": "tsx src/db/seed-insight-events.ts",
+    "db:seed-shelf-life": "tsx src/db/seed-shelf-life.ts",
     "inngest:dev": "npx --yes inngest-cli@latest dev --no-discovery -u http://localhost:3000/api/inngest",
     "icons": "node scripts/generate-icons.mjs"
   },

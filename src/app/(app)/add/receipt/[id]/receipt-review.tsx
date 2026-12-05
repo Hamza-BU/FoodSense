@@ -28,7 +28,8 @@ import {
   type CalendarDate,
 } from "@/lib/expiry";
 import { daysUntilExpiry, relativeDays } from "@/lib/expiry-status";
-import type { CategoryOption, ShelfLifeTable } from "@/lib/inventory";
+import type { CategoryOption } from "@/lib/inventory";
+import type { HouseholdShelfLife } from "@/lib/adaptive-expiry";
 import {
   draftLineErrors,
   includedByDefault,
@@ -106,7 +107,7 @@ export function ReceiptReview({
 }: {
   view: ReceiptView;
   categories: CategoryOption[];
-  shelfLife: ShelfLifeTable;
+  shelfLife: HouseholdShelfLife;
   /**
    * The items were added. The parent switches to the "Added N items" view,
    * so coming back to this page later (Next keeps it, hidden) never shows a
@@ -134,7 +135,7 @@ export function ReceiptReview({
       categorySlug: d.categorySlug,
       location: d.location,
       purchaseDate,
-      rules: shelfLife[d.categorySlug],
+      rules: shelfLife.rules[d.categorySlug],
     });
   const isIncluded = (d: Draft) => d.included ?? includedByDefault(d.food, expiryOf(d), today);
 
@@ -385,7 +386,7 @@ function ReviewRow({
   /** Its predicted expiry is already past. */
   expired: boolean;
   categories: CategoryOption[];
-  shelfLife: ShelfLifeTable;
+  shelfLife: HouseholdShelfLife;
   purchaseDate: string;
   today: CalendarDate | null;
   showErrors: boolean;
@@ -436,7 +437,7 @@ function ReviewRow({
     ? resolveShelfLifeDays({
         categorySlug: category.slug,
         location: draft.location,
-        rules: shelfLife[category.slug],
+        rules: shelfLife.rules[category.slug],
       })
     : null;
 

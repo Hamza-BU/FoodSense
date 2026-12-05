@@ -22,12 +22,17 @@ import {
   formatCalendarDate,
   isCalendarDate,
   predictExpiryDate,
-  resolveShelfLifeDays,
   type CalendarDate,
   type ShelfLifeResolution,
 } from "@/lib/expiry";
 import { daysUntilExpiry, relativeDays } from "@/lib/expiry-status";
-import type { CategoryOption, ShelfLifeTable } from "@/lib/inventory";
+import {
+  adjustmentNote,
+  resolveHouseholdDays,
+  type HouseholdShelfLife,
+  type ShelfLifeAdjustment,
+} from "@/lib/adaptive-expiry";
+import type { CategoryOption } from "@/lib/inventory";
 import {
   addInventoryItem,
   editInventoryItem,
@@ -91,7 +96,8 @@ export type ItemPrefill = {
 
 type Props = {
   categories: CategoryOption[];
-  shelfLife: ShelfLifeTable;
+  /** The household's rules (base + learned), from getHouseholdShelfLife(). */
+  shelfLife: HouseholdShelfLife;
   members: { id: string; name: string }[];
 } & (
   | {
@@ -192,11 +198,7 @@ export function ItemForm(props: Props) {
     mode === "add" && Boolean(prefill?.productBarcode || prefill?.pluCode) && !categorySlug;
   // Same function the server uses to compute the saved expiry.
   const shelfLifeDays = category
-    ? resolveShelfLifeDays({
-        categorySlug: category.slug,
-        location,
-        rules: shelfLife[category.slug],
-      })
+    ? resolveHouseholdDays({ categorySlug: category.slug, location, shelfLife })
     : null;
 
   if (mode === "add" && state.status === "success" && state.itemId !== dismissedItemId) {
@@ -439,6 +441,11 @@ export function ItemForm(props: Props) {
               purchaseDate: effectivePurchaseDate ?? props.item.purchaseDate,
             }}
             days={shelfLifeDays?.days ?? 0}
+            note={
+              category && shelfLifeDays?.adjustment
+                ? learnedNote(category, location, shelfLifeDays.adjustment)
+                : null
+            }
             expiryInput={expiryInput}
             expiryTouched={expiryTouched}
             error={errors.expiryDate}
@@ -663,6 +670,20 @@ export function LocationWarning({
   );
 }
 
+/** "Adjusted for your household: …" (the household's learned days were used). */
+function learnedNote(
+  category: CategoryOption,
+  location: StorageLocation,
+  adjustment: ShelfLifeAdjustment,
+): string {
+  return adjustmentNote({
+    categoryName: category.name,
+    location,
+    days: adjustment.days,
+    baseDays: adjustment.baseDays,
+  });
+}
+
 /** Add mode: live preview of the predicted (or printed) expiry date. */
 function ExpiryPreview({
   today,
@@ -676,7 +697,7 @@ function ExpiryPreview({
   purchaseDate: CalendarDate | null;
   category: CategoryOption | undefined;
   location: StorageLocation;
-  shelfLifeDays: ShelfLifeResolution | null;
+  shelfLifeDays: (ShelfLifeResolution & { adjustment: ShelfLifeAdjustment | null }) | null;
   printedDate: string | null;
 }) {
   let line: React.ReactNode = "Choose a category to see when it will expire.";
@@ -709,7 +730,9 @@ function ExpiryPreview({
       if (expirySource === "predicted" && category && shelfLifeDays) {
         const { days } = shelfLifeDays;
         const dayWord = days === 1 ? "day" : "days";
-        if (shelfLifeDays.basis === "rule") {
+        if (shelfLifeDays.basis === "rule" && shelfLifeDays.adjustment) {
+          basis = learnedNote(category, location, shelfLifeDays.adjustment);
+        } else if (shelfLifeDays.basis === "rule") {
           basis = `${category.name} keeps about ${days} ${dayWord} in the ${location}.`;
         } else if (shelfLifeDays.basis === "fallback") {
           basis = `No shelf-life info for ${category.name}, so using a cautious ${days} ${dayWord}.`;
@@ -736,6 +759,7 @@ function EditExpiry({
   today,
   after,
   days,
+  note,
   expiryInput,
   expiryTouched,
   error,
@@ -746,6 +770,8 @@ function EditExpiry({
   today: CalendarDate | null;
   after: { categorySlug: string; location: StorageLocation; purchaseDate: CalendarDate };
   days: number;
+  /** Shown when a recomputed date used the household's learned days. */
+  note: string | null;
   expiryInput: string;
   expiryTouched: boolean;
   error?: string;
@@ -796,6 +822,9 @@ function EditExpiry({
           </Button>
         )}
       </div>
+      {next?.reason === "recomputed" && note && (
+        <p className="text-xs text-muted-foreground">{note}</p>
+      )}
       {!expiryTouched && (
         <p className="text-xs text-muted-foreground">
           Change the date to set it by hand.

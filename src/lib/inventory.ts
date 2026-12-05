@@ -12,7 +12,7 @@ import {
   type ItemUnit,
   type StorageLocation,
 } from "@/db/schema";
-import type { CategoryShelfLife } from "@/lib/expiry";
+import type { ShelfLifeTable } from "@/lib/expiry";
 import { escapeLike } from "@/lib/inventory-view";
 
 // Inventory data access. Functions that take a household id must only be
@@ -25,8 +25,7 @@ export type CategoryOption = {
   defaultLocation: StorageLocation;
 };
 
-/** Days per location for each category slug. Missing = no rule (see resolveShelfLifeDays). */
-export type ShelfLifeTable = Record<string, CategoryShelfLife>;
+export type { ShelfLifeTable } from "@/lib/expiry";
 
 export async function getCategories(): Promise<CategoryOption[]> {
   return db
@@ -66,6 +65,8 @@ export type InventoryListItem = {
   purchaseDate: string;
   expiryDate: string;
   expirySource: ExpirySource;
+  /** Days the predicted date used (null if not predicted): for the "Adjusted for your household" note. */
+  predictedDays: number | null;
   categorySlug: string;
   categoryName: string;
   ownerName: string | null;
@@ -106,6 +107,7 @@ export async function getActiveItems(
       purchaseDate: inventoryItems.purchaseDate,
       expiryDate: inventoryItems.expiryDate,
       expirySource: inventoryItems.expirySource,
+      predictedDays: inventoryItems.predictedDays,
       categorySlug: inventoryItems.categorySlug,
       categoryName: categories.name,
       ownerId: inventoryItems.ownerId,

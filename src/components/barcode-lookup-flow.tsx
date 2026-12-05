@@ -15,12 +15,13 @@ import {
   type PluInfo,
   type ProductInfo,
 } from "@/lib/barcode-actions";
-import type { CategoryOption, ShelfLifeTable } from "@/lib/inventory";
+import type { CategoryOption } from "@/lib/inventory";
+import type { HouseholdShelfLife } from "@/lib/adaptive-expiry";
 
 export type BarcodeFormData = {
   householdId: string;
   categories: CategoryOption[];
-  shelfLife: ShelfLifeTable;
+  shelfLife: HouseholdShelfLife;
   members: { id: string; name: string }[];
 };
 

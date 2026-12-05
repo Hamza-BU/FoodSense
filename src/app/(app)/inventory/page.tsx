@@ -7,7 +7,8 @@ import { InstallBanner } from "@/components/install-app";
 import { requireUser } from "@/lib/auth";
 import { getLatestDigest } from "@/lib/digest-server";
 import { getHouseholdMembers, requireActiveHousehold } from "@/lib/household";
-import { getActiveItems, getCategories, getShelfLifeTable } from "@/lib/inventory";
+import { getActiveItems, getCategories } from "@/lib/inventory";
+import { getHouseholdShelfLife } from "@/lib/expiry-server";
 import { parseInventoryParams } from "@/lib/inventory-view";
 
 import { InventoryListSkeleton, InventoryView } from "./inventory-list";
@@ -55,7 +56,7 @@ async function InventoryContent({
     // Names for owners and for "who changed it" toasts.
     getHouseholdMembers(household.id),
     getCategories(),
-    getShelfLifeTable(),
+    getHouseholdShelfLife(household.id),
     // The banner compares its date with the device's today.
     getLatestDigest(user.id),
   ]);

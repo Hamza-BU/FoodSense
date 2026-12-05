@@ -151,8 +151,10 @@ describe("undoSnapshot / eventSnapshot", () => {
     unit: "item" as const,
     location: "fridge" as const,
     status: "active" as const,
+    purchaseDate: "2026-12-01",
     expiryDate: "2026-12-07",
     expirySource: "predicted" as const,
+    predictedDays: 6,
     priceCents: 400,
     ownerId: null,
   };
@@ -166,6 +168,7 @@ describe("undoSnapshot / eventSnapshot", () => {
       expiryDate: "2026-12-07",
       expirySource: "predicted",
       priceCents: 400,
+      predictedDays: 6,
     });
     // A copy: later changes to the item don't leak into the snapshot.
     expect(snapshot).not.toBe(item);
@@ -187,6 +190,10 @@ describe("undoSnapshot / eventSnapshot", () => {
       unit: "item",
       location: "fridge",
       priceCents: 400,
+      purchaseDate: "2026-12-01",
+      expiryDate: "2026-12-07",
+      expirySource: "predicted",
+      predictedDays: 6,
     });
     expect(eventSnapshot(item, { quantity: 1, priceCents: 100 })).toMatchObject({
       quantity: 1,

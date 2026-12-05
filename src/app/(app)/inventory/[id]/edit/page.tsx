@@ -8,7 +8,8 @@ import { z } from "zod";
 import { ItemForm } from "@/components/item-form";
 import { requireUser } from "@/lib/auth";
 import { getHouseholdMembers } from "@/lib/household";
-import { getCategories, getShelfLifeTable } from "@/lib/inventory";
+import { getCategories } from "@/lib/inventory";
+import { getHouseholdShelfLife } from "@/lib/expiry-server";
 import { getItemForUser } from "@/lib/item-access";
 
 export const metadata: Metadata = { title: "Edit item · FoodSense" };
@@ -45,7 +46,7 @@ async function EditItemLoader({ params }: { params: Promise<{ id: string }> }) {
 
   const [categories, shelfLife, members] = await Promise.all([
     getCategories(),
-    getShelfLifeTable(),
+    getHouseholdShelfLife(item.householdId),
     getHouseholdMembers(item.householdId),
   ]);
 

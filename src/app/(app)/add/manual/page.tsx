@@ -6,7 +6,8 @@ import { Suspense } from "react";
 import { FreshOnReturn } from "@/components/fresh-on-return";
 import { ItemForm } from "@/components/item-form";
 import { getHouseholdMembers, requireActiveHousehold } from "@/lib/household";
-import { getCategories, getShelfLifeTable } from "@/lib/inventory";
+import { getCategories } from "@/lib/inventory";
+import { getHouseholdShelfLife } from "@/lib/expiry-server";
 
 export const metadata: Metadata = { title: "Add manually · FoodSense" };
 
@@ -36,7 +37,7 @@ async function ManualAddLoader() {
   const household = await requireActiveHousehold();
   const [categories, shelfLife, members] = await Promise.all([
     getCategories(),
-    getShelfLifeTable(),
+    getHouseholdShelfLife(household.id),
     getHouseholdMembers(household.id),
   ]);
 

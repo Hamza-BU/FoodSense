@@ -1,4 +1,5 @@
 import {
+  boolean,
   char,
   index,
   pgEnum,
@@ -29,6 +30,11 @@ export const households = pgTable("households", {
   createdBy: uuid("created_by").references(() => profiles.id, {
     onDelete: "set null",
   }),
+  // Adaptive expiry: learn this household's real shelf life from what it uses
+  // and wastes (household_shelf_life). Off = always the base rules.
+  learnShelfLife: boolean("learn_shelf_life").notNull().default(true),
+  // "Reset all" on the learned shelf life: events before this are ignored.
+  shelfLifeResetAt: timestamp("shelf_life_reset_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()

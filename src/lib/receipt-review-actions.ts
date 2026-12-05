@@ -9,7 +9,8 @@ import { inngest } from "@/inngest/client";
 import { receiptConfirmed } from "@/inngest/events";
 import { requireUser } from "@/lib/auth";
 import { predictExpiryDate, resolveShelfLifeDays, today } from "@/lib/expiry";
-import { getCategories, getShelfLifeTable } from "@/lib/inventory";
+import { getHouseholdShelfLife } from "@/lib/expiry-server";
+import { getCategories } from "@/lib/inventory";
 import { eventSnapshot } from "@/lib/item-math";
 import { planCorrections } from "@/lib/receipt-corrections";
 import {
@@ -48,7 +49,8 @@ export async function confirmReceipt(raw: ConfirmReceiptInput): Promise<ConfirmR
   const [lineRows, categoryList, shelfLife] = await Promise.all([
     db.select().from(receiptLines).where(eq(receiptLines.receiptId, receipt.id)),
     getCategories(),
-    getShelfLifeTable(),
+    // The receipt's household's rules (base + learned), like the review screen.
+    getHouseholdShelfLife(householdId),
   ]);
   const lineIds = new Set(lineRows.map((row) => row.id));
   if (input.lines.some((line) => !lineIds.has(line.lineId))) {
@@ -61,12 +63,13 @@ export async function confirmReceipt(raw: ConfirmReceiptInput): Promise<ConfirmR
   }
 
   // Expiry is recomputed here with the shared rules; the screen's preview is
-  // never sent. Same function as getShelfLifeDays(), from one table load.
+  // never sent. Same function as getShelfLifeDays(), from one load of the
+  // household's rules.
   const newItems = input.lines.map((line) => {
     const { days } = resolveShelfLifeDays({
       categorySlug: line.categorySlug,
       location: line.location,
-      rules: shelfLife[line.categorySlug],
+      rules: shelfLife.rules[line.categorySlug],
     });
     const { expiryDate, expirySource } = predictExpiryDate({
       purchaseDate: input.purchaseDate,
@@ -82,6 +85,7 @@ export async function confirmReceipt(raw: ConfirmReceiptInput): Promise<ConfirmR
       purchaseDate: input.purchaseDate,
       expiryDate,
       expirySource,
+      predictedDays: days,
       priceCents: line.priceCents,
       createdBy: user.id,
       updatedBy: user.id,

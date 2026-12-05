@@ -31,6 +31,7 @@ import {
   undoSnapshot,
 } from "@/lib/item-math";
 import { undoInTx, applyItemUse, type UndoToken } from "@/lib/item-use";
+import { requestShelfLifeUpdate } from "@/lib/shelf-life-events";
 
 // Actions on an existing item: used it all, used some, wasted, move, delete,
 // and undo. Every action:
@@ -107,6 +108,13 @@ async function withItem<T extends { itemId: string; version: number }>(
   }
 }
 
+/** Adaptive expiry: re-learn this item's category + location (after commit). */
+function learnFrom(item: InventoryItem, location = item.location) {
+  requestShelfLifeUpdate([
+    { householdId: item.householdId, categorySlug: item.categorySlug, location },
+  ]);
+}
+
 function notActive(item: InventoryItem): ItemActionResult | null {
   return item.status === "active"
     ? null
@@ -122,6 +130,7 @@ export async function markItemUsed(raw: { itemId: string; version: number }) {
     const { message, undo } = await db.transaction((tx) =>
       applyItemUse(tx, { item, version: input.version, userId, amount: null }),
     );
+    learnFrom(item);
     return { ok: true, message, undo };
   });
 }
@@ -205,6 +214,7 @@ export async function wasteItem(
       return { updated, eventId: event.id };
     });
 
+    learnFrom(item);
     return {
       ok: true,
       message: taken.finished
@@ -233,7 +243,11 @@ export async function moveItem(raw: z.input<typeof moveSchema>) {
 
     // Recomputed on the server with the shared helpers; the client's preview
     // is never trusted.
-    const days = await getShelfLifeDays(item.categorySlug, input.location);
+    const days = await getShelfLifeDays({
+      householdId: item.householdId,
+      categorySlug: item.categorySlug,
+      location: input.location,
+    });
     const next = expiryAfterMove({
       from: item.location,
       to: input.location,
@@ -244,10 +258,14 @@ export async function moveItem(raw: z.input<typeof moveSchema>) {
     });
 
     const { updated, eventId } = await db.transaction(async (tx) => {
+      // A new date from the move: remember the days behind it. A kept date
+      // isn't a prediction for the new location, so it has none.
+      const predictedDays = next.expiryDate !== item.expiryDate ? days : null;
       const updated = await updateItemVersioned(tx, item, input.version, userId, {
         location: input.location,
         expiryDate: next.expiryDate,
         expirySource: next.expirySource,
+        predictedDays,
       });
       const [event] = await tx
         .insert(itemEvents)
@@ -256,7 +274,7 @@ export async function moveItem(raw: z.input<typeof moveSchema>) {
           itemId: item.id,
           userId,
           type: "moved",
-          ...eventSnapshot({ ...item, location: input.location }),
+          ...eventSnapshot(updated),
           fromLocation: item.location,
           toLocation: input.location,
         })
@@ -297,6 +315,7 @@ const undoSchema = z.object({
     expiryDate: z.string().refine(isCalendarDate),
     expirySource: z.enum(expirySource.enumValues),
     priceCents: z.int().nonnegative().max(100_000_000).nullable(),
+    predictedDays: z.int().nonnegative().max(100_000).nullable().optional(),
   }),
 });
 
@@ -310,6 +329,8 @@ export async function undoItemAction(raw: UndoToken) {
   return withItem(undoSchema, raw, async ({ userId, item, input }) => {
     const undone = await db.transaction((tx) => undoInTx(tx, { item, userId, ...input }));
     if (!undone) return { ok: false, error: "It's too late to undo that." };
+    // The undone use/waste may already have been learned from: recompute.
+    learnFrom(item, input.previous.location);
     return { ok: true, message: `Undone: ${item.name} is back` };
   });
 }

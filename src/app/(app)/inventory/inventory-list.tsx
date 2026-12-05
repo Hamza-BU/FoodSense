@@ -27,7 +27,8 @@ import {
   groupByExpiry,
   type ExpiryTone,
 } from "@/lib/expiry-status";
-import type { CategoryOption, InventoryListItem, ShelfLifeTable } from "@/lib/inventory";
+import type { CategoryOption, InventoryListItem } from "@/lib/inventory";
+import type { HouseholdShelfLife } from "@/lib/adaptive-expiry";
 import {
   applyChange,
   broadcastRow,
@@ -116,7 +117,7 @@ export function InventoryView({
   /** Active items matching the search, in every location (soonest expiry first). */
   items: InventoryListItem[];
   categories: CategoryOption[];
-  shelfLife: ShelfLifeTable;
+  shelfLife: HouseholdShelfLife;
   /** The user's latest expiry digest; the banner shows it only if it's for today. */
   digest: BannerDigest | null;
 }) {

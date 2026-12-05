@@ -39,6 +39,7 @@ function row(overrides: Partial<ItemRow> = {}): ItemRow {
     purchase_date: "2026-12-01",
     expiry_date: "2026-12-08",
     expiry_source: "predicted",
+    predicted_days: 7,
     owner_id: null,
     updated_by: SAM,
     ...overrides,
@@ -56,6 +57,7 @@ function item(overrides: Partial<InventoryListItem> = {}): InventoryListItem {
     purchaseDate: "2026-12-01",
     expiryDate: "2026-12-08",
     expirySource: "predicted",
+    predictedDays: 7,
     categorySlug: "dairy",
     categoryName: "Dairy",
     ownerName: null,
@@ -105,6 +107,10 @@ describe("parseItemBroadcast", () => {
   it("accepts a numeric string quantity and rejects bad values", () => {
     expect(parseItemRow({ ...row(), quantity: "1.5" })?.quantity).toBe(1.5);
     expect(parseItemRow({ ...row(), quantity: "lots" })).toBeNull();
+    // predicted_days: optional (rows from before the column), integer or null.
+    expect(parseItemRow({ ...row(), predicted_days: undefined })?.predicted_days).toBeNull();
+    expect(parseItemRow({ ...row(), predicted_days: 4 })?.predicted_days).toBe(4);
+    expect(parseItemRow({ ...row(), predicted_days: "4" })).toBeNull();
     expect(parseItemRow({ ...row(), location: "garage" })).toBeNull();
     expect(parseItemRow({ ...row(), expiry_date: "2026-13-40" })).toBeNull();
     expect(parseItemRow({ ...row(), version: 1.5 })).toBeNull();

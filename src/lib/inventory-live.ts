@@ -32,6 +32,7 @@ export type ItemRow = {
   purchase_date: CalendarDate;
   expiry_date: CalendarDate;
   expiry_source: ExpirySource;
+  predicted_days: number | null;
   owner_id: string | null;
   /** Who made the change (for a delete: who deleted it). Null if unknown. */
   updated_by: string | null;
@@ -80,6 +81,7 @@ export function parseItemRow(raw: unknown): ItemRow | null {
     !isOneOf(SOURCES, r.expiry_source) ||
     !isDate(r.purchase_date) ||
     !isDate(r.expiry_date) ||
+    !(r.predicted_days === null || r.predicted_days === undefined || Number.isInteger(r.predicted_days)) ||
     !isNullableString(r.owner_id) ||
     !isNullableString(r.updated_by)
   ) {
@@ -98,6 +100,7 @@ export function parseItemRow(raw: unknown): ItemRow | null {
     purchase_date: r.purchase_date,
     expiry_date: r.expiry_date,
     expiry_source: r.expiry_source,
+    predicted_days: typeof r.predicted_days === "number" ? r.predicted_days : null,
     owner_id: r.owner_id ?? null,
     updated_by: r.updated_by ?? null,
   };
@@ -168,6 +171,7 @@ export function toListItem(row: ItemRow, names: NameLookups): InventoryListItem 
     purchaseDate: row.purchase_date,
     expiryDate: row.expiry_date,
     expirySource: row.expiry_source,
+    predictedDays: row.predicted_days,
     categorySlug: row.category_slug,
     categoryName: names.categories[row.category_slug] ?? row.category_slug,
     // Same fallback as the server query (getActiveItems).

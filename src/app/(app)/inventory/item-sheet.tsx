@@ -33,7 +33,8 @@ import {
   type CalendarDate,
 } from "@/lib/expiry";
 import { daysUntilExpiry, expiryBadgeLabel, relativeDays } from "@/lib/expiry-status";
-import type { InventoryListItem, ShelfLifeTable } from "@/lib/inventory";
+import type { InventoryListItem } from "@/lib/inventory";
+import { itemAdjustmentNote, type HouseholdShelfLife } from "@/lib/adaptive-expiry";
 import type { ItemAction } from "@/lib/inventory-live";
 import { isValidAmount } from "@/lib/item-math";
 import { cn } from "@/lib/utils";
@@ -68,7 +69,7 @@ export function ItemSheet({
   item: InventoryListItem | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  shelfLife: ShelfLifeTable;
+  shelfLife: HouseholdShelfLife;
   onAction: (item: InventoryListItem, action: ItemAction) => void;
 }) {
   return (
@@ -99,7 +100,7 @@ function ItemSheetBody({
   onAction,
 }: {
   item: InventoryListItem;
-  shelfLife: ShelfLifeTable;
+  shelfLife: HouseholdShelfLife;
   close: () => void;
   onAction: (action: ItemAction) => void;
 }) {
@@ -121,6 +122,7 @@ function ItemSheetBody({
           <Details
             item={item}
             today={today}
+            shelfLife={shelfLife}
             onUseAll={() => onAction({ kind: "used" })}
             onView={setView}
             onEdit={close}
@@ -174,17 +176,20 @@ function ItemSheetBody({
 function Details({
   item,
   today,
+  shelfLife,
   onUseAll,
   onView,
   onEdit,
 }: {
   item: InventoryListItem;
   today: CalendarDate | null;
+  shelfLife: HouseholdShelfLife;
   onUseAll: () => void;
   onView: (view: View) => void;
   onEdit: () => void;
 }) {
   const location = LOCATION_META[item.location];
+  const learned = itemAdjustmentNote({ item, categoryName: item.categoryName, shelfLife });
 
   return (
     <div className="space-y-5">
@@ -210,6 +215,7 @@ function Details({
           <span className="block text-xs text-muted-foreground">
             {SOURCE_LABELS[item.expirySource]}
           </span>
+          {learned && <span className="mt-1 block text-xs text-muted-foreground">{learned}</span>}
         </dd>
       </dl>
 
@@ -438,7 +444,7 @@ function MovePanel({
 }: {
   item: InventoryListItem;
   today: CalendarDate | null;
-  shelfLife: ShelfLifeTable;
+  shelfLife: HouseholdShelfLife;
   onBack: () => void;
   onConfirm: (action: Extract<ItemAction, { kind: "moved" }>) => void;
 }) {
@@ -452,7 +458,7 @@ function MovePanel({
     const resolved = resolveShelfLifeDays({
       categorySlug: item.categorySlug,
       location: target,
-      rules: shelfLife[item.categorySlug],
+      rules: shelfLife.rules[item.categorySlug],
     });
     const next = expiryAfterMove({
       from: item.location,

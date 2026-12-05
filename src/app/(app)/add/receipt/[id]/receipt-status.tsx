@@ -6,7 +6,8 @@ import { useEffect, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { getReceiptStatus, retryReceipt } from "@/lib/receipt-actions";
-import type { CategoryOption, ShelfLifeTable } from "@/lib/inventory";
+import type { CategoryOption } from "@/lib/inventory";
+import type { HouseholdShelfLife } from "@/lib/adaptive-expiry";
 import { isReceiptSettled, STUCK_READING_MS, type ReceiptView } from "@/lib/receipts";
 
 import { ReceiptReview } from "./receipt-review";
@@ -26,7 +27,7 @@ export function ReceiptStatus({
 }: {
   initial: ReceiptView;
   categories: CategoryOption[];
-  shelfLife: ShelfLifeTable;
+  shelfLife: HouseholdShelfLife;
 }) {
   const [view, setView] = useState(initial);
   const [retryError, setRetryError] = useState<string | null>(null);

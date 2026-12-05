@@ -42,6 +42,9 @@ export const PERISHABLE_CATEGORIES: ReadonlySet<string> = new Set([
 /** A category's shelf_life_rules days, by location. Missing = no rule. */
 export type CategoryShelfLife = Partial<Record<Location, number>>;
 
+/** Days per location for each category slug. Missing = no rule (see resolveShelfLifeDays). */
+export type ShelfLifeTable = Record<string, CategoryShelfLife>;
+
 export type ShelfLifeResolution = {
   days: number;
   /**

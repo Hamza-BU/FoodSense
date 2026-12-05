@@ -94,6 +94,11 @@ export const inventoryItems = pgTable(
     purchaseDate: date("purchase_date", { mode: "string" }).notNull(),
     expiryDate: date("expiry_date", { mode: "string" }).notNull(),
     expirySource: expirySource("expiry_source").notNull(),
+    // The shelf-life days the latest prediction used (the household's adapted
+    // days, see src/lib/adaptive-expiry.ts), or null when the expiry wasn't
+    // predicted (printed / manual). Kept so we know what was predicted even
+    // after later edits.
+    predictedDays: integer("predicted_days"),
     // "Whose item is this". Null = shared, or the owner's account was deleted.
     ownerId: uuid("owner_id").references(() => profiles.id, { onDelete: "set null" }),
     status: itemStatus("status").notNull().default("active"),
@@ -151,6 +156,12 @@ export const itemEvents = pgTable(
     unit: text("unit", { enum: ITEM_UNITS }).notNull(),
     location: storageLocation("location").notNull(),
     priceCents: integer("price_cents"),
+    // The item's dates at the time of the event (null on events written
+    // before these columns existed; adaptive expiry ignores those).
+    purchaseDate: date("purchase_date", { mode: "string" }),
+    expiryDate: date("expiry_date", { mode: "string" }),
+    expirySource: expirySource("expiry_source"),
+    predictedDays: integer("predicted_days"),
     // Only set for "moved" events.
     fromLocation: storageLocation("from_location"),
     toLocation: storageLocation("to_location"),
@@ -167,6 +178,45 @@ export const itemEvents = pgTable(
   ],
 ).enableRLS();
 
+// A household's learned shelf life for one category in one location
+// (adaptive expiry, src/lib/adaptive-expiry.ts). Written only by the
+// shelf-life background job (src/inngest/functions/shelf-life.ts) and the
+// Reset buttons. Only rows whose days differ from base_days are adjustments;
+// the job deletes a row when they match again, unless it remembers a reset
+// (reset_at: events before it are ignored, so a reset sticks).
+export const householdShelfLife = pgTable(
+  "household_shelf_life",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    householdId: uuid("household_id")
+      .notNull()
+      .references(() => households.id, { onDelete: "cascade" }),
+    categorySlug: text("category_slug")
+      .notNull()
+      .references(() => categories.slug, { onDelete: "cascade" }),
+    location: storageLocation("location").notNull(),
+    // The adjusted days, and the base rule they were adjusted from.
+    days: integer("days").notNull(),
+    baseDays: integer("base_days").notNull(),
+    // How many observations (finished items) it's based on.
+    sampleCount: integer("sample_count").notNull(),
+    // Set by "Reset": only events after it count for this row.
+    resetAt: timestamp("reset_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    unique("household_shelf_life_household_category_location_unique").on(
+      table.householdId,
+      table.categorySlug,
+      table.location,
+    ),
+    check("household_shelf_life_days_check", sql`${table.days} >= 0 and ${table.baseDays} >= 0`),
+  ],
+).enableRLS();
+
 export type StorageLocation = (typeof storageLocation.enumValues)[number];
 export type ItemStatus = (typeof itemStatus.enumValues)[number];
 export type ExpirySource = (typeof expirySource.enumValues)[number];
@@ -178,5 +228,6 @@ export type ShelfLifeRule = typeof shelfLifeRules.$inferSelect;
 export type NewShelfLifeRule = typeof shelfLifeRules.$inferInsert;
 export type InventoryItem = typeof inventoryItems.$inferSelect;
 export type NewInventoryItem = typeof inventoryItems.$inferInsert;
+export type HouseholdShelfLife = typeof householdShelfLife.$inferSelect;
 export type ItemEvent = typeof itemEvents.$inferSelect;
 export type NewItemEvent = typeof itemEvents.$inferInsert;

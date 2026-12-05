@@ -6,8 +6,9 @@ import { Suspense } from "react";
 import { z } from "zod";
 
 import { requireUser } from "@/lib/auth";
-import { getCategories, getShelfLifeTable } from "@/lib/inventory";
-import { getReceiptView } from "@/lib/receipts-server";
+import { getHouseholdShelfLife } from "@/lib/expiry-server";
+import { getCategories } from "@/lib/inventory";
+import { getReceiptForUser, getReceiptView } from "@/lib/receipts-server";
 
 import { ReceiptStatus } from "./receipt-status";
 
@@ -40,12 +41,14 @@ async function ReceiptLoader({ params }: { params: Promise<{ id: string }> }) {
 
   const user = await requireUser();
   // Only receipts from the user's own households (membership checked in the query).
-  const [view, categories, shelfLife] = await Promise.all([
+  const [receipt, view, categories] = await Promise.all([
+    getReceiptForUser(user.id, id),
     getReceiptView(user.id, id),
     getCategories(),
-    getShelfLifeTable(),
   ]);
-  if (!view) notFound();
+  if (!receipt || !view) notFound();
+  // The receipt's OWN household's rules (its items go there), base + learned.
+  const shelfLife = await getHouseholdShelfLife(receipt.householdId);
 
   return <ReceiptStatus initial={view} categories={categories} shelfLife={shelfLife} />;
 }
