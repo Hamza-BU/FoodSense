@@ -13,9 +13,11 @@ import {
 // users whose local time is their notify hour (default 18 = 6 PM): it finds
 // their active items expiring today or tomorrow (their local dates) across all
 // their households, and stores ONE notification_digests row per user per
-// local date. A digest is delivered only when this run's insert created it,
-// so a user never gets more than one expiry notification a day, even if a
-// step retries or two runs overlap.
+// local date. Each channel (push, email) of that digest is claimed before it's
+// sent (sent_*_at set only if still null; see deliverDigest), so a user never
+// gets more than one expiry notification per channel a day, even if a step
+// retries or two runs overlap. A retry re-delivers only the channels that
+// haven't gone out yet.
 
 /** Users per step. A failing batch retries on its own without blocking the others. */
 const BATCH_SIZE = 50;
@@ -77,16 +79,16 @@ export const expiryCheck = inngest.createFunction(
 /**
  * Builds (and delivers) each user's digest. One user's error doesn't stop the
  * rest of the batch; if any failed, the step throws afterwards so Inngest
- * retries it. A retry is safe: users whose digest already exists hit the
- * unique constraint and aren't delivered again.
+ * retries it. A retry is safe: today's existing digest is reused, and only its
+ * channels that haven't been sent yet (sent_*_at null) are delivered.
  */
 async function processBatch(users: DueUser[], at: Date): Promise<BatchResult> {
   const outcomes = await Promise.allSettled(
     users.map(async (user) => {
-      const digest = await createDailyDigest(user, at);
-      if (!digest) return false;
-      await deliverDigest(digest);
-      return true;
+      const today = await createDailyDigest(user, at);
+      if (!today) return false;
+      await deliverDigest(today.digest);
+      return today.created;
     }),
   );
 

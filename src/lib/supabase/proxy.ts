@@ -5,7 +5,8 @@ import { getSupabaseEnv } from "./env";
 
 // Logged-in-only pages: everything in the (app) route group plus /onboarding.
 // Route groups don't appear in the URL, so list each top-level path here.
-// Add new app sections to this list.
+// Add new app sections to this list. Never add /email: the unsubscribe link
+// (/email/unsubscribe) must work logged out (its signed token is the proof).
 const PROTECTED_PREFIXES = [
   "/inventory",
   "/add",

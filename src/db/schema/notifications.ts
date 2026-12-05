@@ -16,10 +16,10 @@ import { profiles } from "./profiles";
 // One daily expiry digest per user per local date, built by the hourly
 // expiry check (src/inngest/functions/expiry-check.ts).
 //
-// UNIQUE (user_id, local_date) is what guarantees a user never gets more than
-// one expiry notification a day: the job inserts with ON CONFLICT DO NOTHING
-// and only delivers when the insert actually created the row, so retries and
-// overlapping runs can't send twice.
+// UNIQUE (user_id, local_date) gives one digest per user per day (the job
+// inserts with ON CONFLICT DO NOTHING), and each channel is claimed before
+// it's sent (sent_*_at set only while null; see deliverDigest), so retries
+// and overlapping runs can't send any channel twice.
 //
 // RLS is on, with no policies yet (server code bypasses RLS).
 export const notificationDigests = pgTable(
@@ -35,7 +35,8 @@ export const notificationDigests = pgTable(
     // Items grouped by household: { households: [{ id, name, items: [{ name, location, expiryDate }] }] }.
     payload: jsonb("payload").$type<DigestPayload>().notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    // Set when each channel has delivered it (push and email come later).
+    // Claimed (set) just before a channel sends; set back to null if the send
+    // failed. Non-null = that channel has gone out for this digest.
     sentPushAt: timestamp("sent_push_at", { withTimezone: true }),
     sentEmailAt: timestamp("sent_email_at", { withTimezone: true }),
   },

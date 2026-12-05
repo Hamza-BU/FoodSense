@@ -1,0 +1,1 @@
+ALTER TABLE "profiles" ADD COLUMN "last_test_email_at" timestamp with time zone;

@@ -6,13 +6,14 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { db } from "@/db";
 import { profiles, pushSubscriptions } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
+import { getEmailConfig } from "@/lib/email-server";
 
 import { NotificationSettings } from "./notification-settings";
 
 export const metadata: Metadata = { title: "Settings · FoodSense" };
 
-// /settings: notification preferences (daily expiry alerts, alert time,
-// email coming soon). Not a bottom tab; reached from the header Sheet.
+// /settings: notification preferences (daily push alerts, alert time,
+// daily email). Not a bottom tab; reached from the header Sheet.
 export default function SettingsPage() {
   return (
     <div className="space-y-4">
@@ -32,6 +33,7 @@ async function SettingsContent() {
         timezone: profiles.timezone,
         notifyPush: profiles.notifyPush,
         notifyHour: profiles.notifyHour,
+        notifyEmail: profiles.notifyEmail,
       })
       .from(profiles)
       .where(eq(profiles.id, user.id))
@@ -50,6 +52,10 @@ async function SettingsContent() {
       notifyPush={profile?.notifyPush ?? false}
       notifyHour={profile?.notifyHour ?? 18}
       savedEndpoints={subscriptions.map((s) => s.endpoint)}
+      notifyEmail={profile?.notifyEmail ?? false}
+      // The address from the verified session: where daily emails go.
+      emailAddress={user.email}
+      emailConfigured={getEmailConfig() !== null}
     />
   );
 }

@@ -31,6 +31,9 @@ export const profiles = pgTable(
     notifyEmail: boolean("notify_email").notNull().default(false),
     // Local hour (0-23) to send the digest. 18 = 6 PM.
     notifyHour: integer("notify_hour").notNull().default(18),
+    // Last "Send test email" on /settings: limits it to once a minute per user
+    // (sendTestEmail claims it with a conditional UPDATE). Null = never.
+    lastTestEmailAt: timestamp("last_test_email_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()

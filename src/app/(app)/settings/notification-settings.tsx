@@ -1,10 +1,9 @@
 "use client";
 
-import { BellOff, Info, Loader2, Send, Share, TriangleAlert } from "lucide-react";
+import { BellOff, Info, Loader2, Mail, Send, Share, TriangleAlert } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, useTransition } from "react";
 import { toast } from "sonner";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -15,6 +14,7 @@ import {
 } from "@/components/ui/card";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
+import { sendTestEmail, updateNotifyEmail } from "@/lib/email-actions";
 import { ALERT_HOURS, formatHour, vapidKeyToBytes } from "@/lib/push";
 import {
   sendTestPush,
@@ -93,11 +93,18 @@ export function NotificationSettings({
   notifyPush: initialNotifyPush,
   notifyHour: initialNotifyHour,
   savedEndpoints,
+  notifyEmail,
+  emailAddress,
+  emailConfigured,
 }: {
   timeZone: string;
   notifyPush: boolean;
   notifyHour: number;
   savedEndpoints: string[];
+  notifyEmail: boolean;
+  emailAddress: string | null;
+  /** Resend and the unsubscribe secret are set on the server. */
+  emailConfigured: boolean;
 }) {
   const support = useSyncExternalStore(subscribeVisibility, detectSupport, () => "checking" as const);
   const permission = useSyncExternalStore(subscribeVisibility, readPermission, () => "unknown" as const);
@@ -295,21 +302,91 @@ export function NotificationSettings({
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            Email digest <Badge variant="secondary">Coming soon</Badge>
-          </CardTitle>
-          <CardDescription>The same daily alert, by email.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <label className="flex min-h-11 items-center justify-between gap-3 text-sm font-medium text-muted-foreground">
-            Email me the daily digest
-            <Switch checked={false} disabled />
-          </label>
-        </CardContent>
-      </Card>
+      <EmailSettings
+        initialEnabled={notifyEmail}
+        address={emailAddress}
+        configured={emailConfigured}
+        notifyHour={notifyHour}
+      />
     </div>
+  );
+}
+
+/** "Daily email": the same digest as the push, by email (off by default). */
+function EmailSettings({
+  initialEnabled,
+  address,
+  configured,
+  notifyHour,
+}: {
+  initialEnabled: boolean;
+  address: string | null;
+  configured: boolean;
+  notifyHour: number;
+}) {
+  const [enabled, setEnabled] = useState(initialEnabled);
+  const [saving, startSaving] = useTransition();
+  const [testing, startTest] = useTransition();
+  const canToggle = configured && address !== null && !saving;
+
+  function toggle(next: boolean) {
+    setEnabled(next);
+    startSaving(async () => {
+      const result = await updateNotifyEmail(next);
+      if (result.ok) {
+        toast.success(next ? "Daily emails are on." : "Daily emails are off.");
+      } else {
+        setEnabled(!next);
+        toast.error(result.error);
+      }
+    });
+  }
+
+  function sendTest() {
+    startTest(async () => {
+      const result = await sendTestEmail();
+      if (result.ok) toast.success(result.message ?? "Test email sent.");
+      else toast.error(result.error);
+    });
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Daily email</CardTitle>
+        <CardDescription>The same daily alert, by email.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <label className="flex min-h-11 items-center justify-between gap-3 text-sm font-medium">
+          <span className="flex items-center gap-2">
+            Email me the daily alert
+            {saving && <Loader2 className="size-4 animate-spin" aria-label="Saving" />}
+          </span>
+          <Switch checked={configured && enabled} disabled={!canToggle} onCheckedChange={toggle} />
+        </label>
+
+        {!configured ? (
+          <Notice icon={TriangleAlert}>Email isn&apos;t set up yet.</Notice>
+        ) : address === null ? (
+          <Notice icon={TriangleAlert}>Your account has no email address.</Notice>
+        ) : (
+          <div className="space-y-1 text-sm text-muted-foreground">
+            <p className="flex items-center gap-2">
+              <Mail className="size-4 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 truncate font-medium text-foreground">{address}</span>
+            </p>
+            <p>Sent at {formatHour(notifyHour)} with the same items as your push alert.</p>
+          </div>
+        )}
+
+        {configured && address !== null && enabled && (
+          <Button variant="outline" className="h-11 w-full" onClick={sendTest} disabled={testing}>
+            {testing ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Send aria-hidden="true" />}
+            Send test email
+          </Button>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
