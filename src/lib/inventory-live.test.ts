@@ -302,4 +302,12 @@ describe("summarizeChanges", () => {
       summarizeChanges([insert(row({ id: "a" })), update(row(), row({ status: "used" }))], "Sam").message,
     ).toBe("Sam made 2 changes");
   });
+
+  it("says 'used N items' for a recipe cooked with several items (all or some)", () => {
+    const changes = [
+      update(row({ id: "a" }), row({ id: "a", status: "used" })),
+      update(row({ id: "b", name: "Eggs", quantity: 12 }), row({ id: "b", name: "Eggs", quantity: 9 })),
+    ];
+    expect(summarizeChanges(changes, "Sam")).toEqual({ message: "Sam used 2 items", description: "Milk, Eggs" });
+  });
 });

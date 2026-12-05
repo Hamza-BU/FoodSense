@@ -340,5 +340,15 @@ export function summarizeChanges(
   if (changes.every((c) => c.operation === "DELETE")) {
     return { message: `${actor} deleted ${n} items`, description };
   }
+  // Used all or some ("I cooked this"): used up, or less left in the same unit.
+  const used = (c: ItemBroadcast) =>
+    c.operation === "UPDATE" &&
+    ((c.oldRecord.status === "active" && c.record.status === "used") ||
+      (c.record.status === "active" &&
+        c.record.unit === c.oldRecord.unit &&
+        c.record.quantity < c.oldRecord.quantity));
+  if (changes.every(used)) {
+    return { message: `${actor} used ${n} items`, description };
+  }
   return { message: `${actor} made ${n} changes`, description };
 }

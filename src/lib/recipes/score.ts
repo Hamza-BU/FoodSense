@@ -40,11 +40,18 @@ export type ScoringItem = {
   status?: "active" | "used" | "wasted";
 };
 
-/** A recipe from the search: its ingredient names (used + missed). */
+/** A recipe to rank: its ingredient names (Spoonacular: used + missed). */
 export type CandidateRecipe = {
-  id: number;
+  /** Spoonacular recipe id (number) or ai_recipes.id (string). */
+  id: number | string;
   title: string;
   ingredients: string[];
+  /**
+   * Ingredient name → inventory item id, when the recipe already says which
+   * item it uses (AI recipes). Such an ingredient takes that item if it's
+   * still usable; otherwise it's matched by name like any other.
+   */
+  links?: Record<string, string>;
 };
 
 export type MatchedItem = {
@@ -113,8 +120,11 @@ function matchRecipe(recipe: CandidateRecipe, usable: readonly UsableItem[]) {
     const key = ingredient.trim().toLowerCase();
     if (!key || seen.has(key)) continue;
     seen.add(key);
+    const linkedId = recipe.links?.[ingredient];
+    const linked = linkedId ? usable.find((i) => i.id === linkedId && !used.has(i.id)) : undefined;
     // usable is sorted soonest first, so the first match is the most urgent.
-    const item = usable.find((i) => !used.has(i.id) && ingredientMatches(ingredient, i.name));
+    const item =
+      linked ?? usable.find((i) => !used.has(i.id) && ingredientMatches(ingredient, i.name));
     if (!item) {
       missing.push(ingredient);
       continue;
@@ -168,7 +178,8 @@ export function rankRecipes<R extends CandidateRecipe>(
       b.score - a.score ||
       a.missing.length - b.missing.length ||
       b.matched.length - a.matched.length ||
-      a.title.localeCompare(b.title),
+      a.title.localeCompare(b.title) ||
+      String(a.id).localeCompare(String(b.id)),
   );
   return { ranked, urgent, ruleApplies };
 }

@@ -54,31 +54,6 @@ export type ReceiptParser = {
   }): Promise<{ raw: unknown; model: string }>;
 };
 
-/**
- * Known failure kinds. The background job decides retries from these:
- * rate_limited → retry after a delay; unavailable / bad_response → retry;
- * rejected / not_configured → give up.
- */
-export type ReceiptAiErrorKind =
-  | "rate_limited"
-  | "unavailable"
-  | "bad_response"
-  | "rejected"
-  | "not_configured";
-
-export class ReceiptAiError extends Error {
-  readonly kind: ReceiptAiErrorKind;
-  /** For rate_limited: how long the provider asked us to wait, if it said. */
-  readonly retryAfterMs: number | null;
-
-  constructor(
-    kind: ReceiptAiErrorKind,
-    message: string,
-    options: { retryAfterMs?: number | null; cause?: unknown } = {},
-  ) {
-    super(message, { cause: options.cause });
-    this.name = "ReceiptAiError";
-    this.kind = kind;
-    this.retryAfterMs = options.retryAfterMs ?? null;
-  }
-}
+// Failure kinds and the error class are shared by every AI feature
+// (src/lib/ai/errors.ts); receipts keep their old names.
+export { AiError as ReceiptAiError, type AiErrorKind as ReceiptAiErrorKind } from "@/lib/ai/errors";

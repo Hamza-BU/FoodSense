@@ -9,11 +9,12 @@ import { Button } from "@/components/ui/button";
 import { requireActiveHousehold } from "@/lib/household";
 import { getActiveItems } from "@/lib/inventory";
 import { getDetails, recipeProblemMessage, userToday } from "@/lib/recipes/recipes-server";
-import { readyTime, shortItemName } from "@/lib/recipes/recipe-text";
-import { rankRecipes, type MatchedItem } from "@/lib/recipes/score";
-import type { RecipeDetails, RecipeIngredient } from "@/lib/recipes/types";
+import { readyTime } from "@/lib/recipes/recipe-text";
+import { splitIngredients } from "@/lib/recipes/split";
+import type { RecipeDetails } from "@/lib/recipes/types";
 
-import { DaysBadge, RecipeImage, SpoonacularAttribution } from "../recipe-parts";
+import { RecipeImage, SpoonacularAttribution } from "../recipe-parts";
+import { CookedForRecipe, RecipeIngredients } from "../recipe-ingredients";
 
 export const metadata: Metadata = { title: "Recipe · FoodSense" };
 
@@ -74,22 +75,11 @@ function Recipe({
   day: string;
 }) {
   // Same matching as the list (most urgent item per ingredient, each item once).
-  const [scored] = rankRecipes(
-    [{ id: details.id, title: details.title, ingredients: details.ingredients.map((i) => i.name) }],
+  const { have, need } = splitIngredients(
+    details.ingredients.map((i) => ({ name: i.name, text: i.original })),
     items,
     day,
-  ).ranked;
-  const matchedBy = new Map<string, MatchedItem>(scored.matched.map((m) => [m.ingredient, m]));
-  const have: { ingredient: RecipeIngredient; item: MatchedItem }[] = [];
-  const need: RecipeIngredient[] = [];
-  const seen = new Set<string>();
-  for (const ingredient of details.ingredients) {
-    const key = ingredient.name.trim().toLowerCase();
-    const item = matchedBy.get(ingredient.name);
-    if (item && !seen.has(key)) have.push({ ingredient, item });
-    else need.push(ingredient);
-    seen.add(key);
-  }
+  );
 
   return (
     <article className="space-y-5">
@@ -114,41 +104,7 @@ function Recipe({
         </div>
       </div>
 
-      <section aria-labelledby="have" className="space-y-2">
-        <h2 id="have" className="font-semibold">
-          You have ({have.length})
-        </h2>
-        {have.length === 0 ? (
-          <p className="text-sm text-muted-foreground">None of these are in your inventory.</p>
-        ) : (
-          <ul className="divide-y rounded-xl border bg-card">
-            {have.map(({ ingredient, item }) => (
-              <li key={ingredient.original + item.itemId} className="flex items-start justify-between gap-3 px-3 py-2.5">
-                <div className="min-w-0">
-                  <p className="text-sm">{ingredient.original}</p>
-                  <p className="truncate text-xs text-muted-foreground">Your {shortItemName(item.itemName)}</p>
-                </div>
-                <DaysBadge daysLeft={item.daysLeft} />
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {need.length > 0 && (
-        <section aria-labelledby="need" className="space-y-2">
-          <h2 id="need" className="font-semibold">
-            You&apos;ll need ({need.length})
-          </h2>
-          <ul className="divide-y rounded-xl border bg-card">
-            {need.map((ingredient, index) => (
-              <li key={`${ingredient.original}-${index}`} className="px-3 py-2.5 text-sm">
-                {ingredient.original}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <RecipeIngredients have={have} need={need} />
 
       <section aria-labelledby="steps" className="space-y-2">
         <h2 id="steps" className="font-semibold">
@@ -173,6 +129,7 @@ function Recipe({
       </section>
 
       <div className="space-y-3">
+        <CookedForRecipe have={have} />
         {details.sourceUrl && (
           <Button
             size="lg"

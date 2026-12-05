@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, gt, inArray, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
@@ -29,8 +29,8 @@ import {
   isValidAmount,
   takeAmount,
   undoSnapshot,
-  type UndoSnapshot,
 } from "@/lib/item-math";
+import { undoInTx, applyItemUse, type UndoToken } from "@/lib/item-use";
 
 // Actions on an existing item: used it all, used some, wasted, move, delete,
 // and undo. Every action:
@@ -42,20 +42,12 @@ import {
 //     user as the one who changed it (for the realtime broadcast),
 //  4. writes the item_events row in the same transaction (except delete).
 
-/** Lets the client reverse an action: restore `previous` and delete the event. */
-export type UndoToken = {
-  itemId: string;
-  eventId: string;
-  /** The item's version after the action. Undo only works if it's unchanged. */
-  version: number;
-  previous: UndoSnapshot;
-};
+// The shared core of used / used some / undo (also used by "I cooked this").
+export type { UndoToken } from "@/lib/item-use";
 
 export type ItemActionResult =
   | { ok: true; message: string; undo?: UndoToken }
   | { ok: false; error: string; conflict?: boolean };
-
-const UNDO_WINDOW_MINUTES = 10;
 
 const itemRef = {
   itemId: z.uuid({ error: "Invalid item." }),
@@ -127,29 +119,10 @@ export async function markItemUsed(raw: { itemId: string; version: number }) {
   return withItem(z.object(itemRef), raw, async ({ userId, item, input }) => {
     const blocked = notActive(item);
     if (blocked) return blocked;
-
-    const { updated, eventId } = await db.transaction(async (tx) => {
-      const updated = await updateItemVersioned(tx, item, input.version, userId, {
-        status: "used",
-      });
-      const [event] = await tx
-        .insert(itemEvents)
-        .values({
-          householdId: item.householdId,
-          itemId: item.id,
-          userId,
-          type: "used",
-          ...eventSnapshot(item),
-        })
-        .returning({ id: itemEvents.id });
-      return { updated, eventId: event.id };
-    });
-
-    return {
-      ok: true,
-      message: `Used up ${item.name}`,
-      undo: { itemId: item.id, eventId, version: updated.version, previous: undoSnapshot(item) },
-    };
+    const { message, undo } = await db.transaction((tx) =>
+      applyItemUse(tx, { item, version: input.version, userId, amount: null }),
+    );
+    return { ok: true, message, undo };
   });
 }
 
@@ -162,45 +135,10 @@ export async function markItemPartlyUsed(raw: { itemId: string; version: number;
     if (!isValidAmount(input.amount, item.quantity)) {
       return { ok: false, error: `You can use up to ${item.quantity} ${item.unit}.` };
     }
-
-    const taken = takeAmount({
-      quantity: item.quantity,
-      priceCents: item.priceCents,
-      amount: input.amount,
-    });
-
-    const { updated, eventId } = await db.transaction(async (tx) => {
-      const updated = await updateItemVersioned(
-        tx,
-        item,
-        input.version,
-        userId,
-        // Nothing left: the item is used up. (It keeps its last quantity;
-        // the events record what happened to it.)
-        taken.finished
-          ? { status: "used" }
-          : { quantity: taken.remainingQuantity, priceCents: taken.remainingPriceCents },
-      );
-      const [event] = await tx
-        .insert(itemEvents)
-        .values({
-          householdId: item.householdId,
-          itemId: item.id,
-          userId,
-          type: "partly_used",
-          ...eventSnapshot(item, { quantity: input.amount, priceCents: taken.takenPriceCents }),
-        })
-        .returning({ id: itemEvents.id });
-      return { updated, eventId: event.id };
-    });
-
-    return {
-      ok: true,
-      message: taken.finished
-        ? `Used up ${item.name}`
-        : `Used ${input.amount} ${item.unit} of ${item.name}`,
-      undo: { itemId: item.id, eventId, version: updated.version, previous: undoSnapshot(item) },
-    };
+    const { message, undo } = await db.transaction((tx) =>
+      applyItemUse(tx, { item, version: input.version, userId, amount: input.amount }),
+    );
+    return { ok: true, message, undo };
   });
 }
 
@@ -370,27 +308,8 @@ const undoSchema = z.object({
  */
 export async function undoItemAction(raw: UndoToken) {
   return withItem(undoSchema, raw, async ({ userId, item, input }) => {
-    const [event] = await db
-      .select({ id: itemEvents.id })
-      .from(itemEvents)
-      .where(
-        and(
-          eq(itemEvents.id, input.eventId),
-          eq(itemEvents.itemId, item.id),
-          eq(itemEvents.householdId, item.householdId),
-          eq(itemEvents.userId, userId),
-          inArray(itemEvents.type, ["used", "partly_used", "wasted", "moved"]),
-          gt(itemEvents.createdAt, sql`now() - make_interval(mins => ${UNDO_WINDOW_MINUTES})`),
-        ),
-      )
-      .limit(1);
-    if (!event) return { ok: false, error: "It's too late to undo that." };
-
-    await db.transaction(async (tx) => {
-      await updateItemVersioned(tx, item, input.version, userId, input.previous);
-      await tx.delete(itemEvents).where(eq(itemEvents.id, event.id));
-    });
-
+    const undone = await db.transaction((tx) => undoInTx(tx, { item, userId, ...input }));
+    if (!undone) return { ok: false, error: "It's too late to undo that." };
     return { ok: true, message: `Undone: ${item.name} is back` };
   });
 }
